@@ -296,6 +296,12 @@ plot_counts(eda, "Aircraft.Model", top_n = 15, title = "Aircraft.Model: 15 most 
 plot_counts(eda, "Engine.Make",    top_n = 15, title = "Engine.Make: 15 most frequent codes")
 plot_counts(eda, "Engine.Model",   top_n = 15, title = "Engine.Model: 15 most frequent codes")
 ```
+```{r}
+df |> 
+  filter(Engine.Make == 1)
+```
+
+
 no lookup - don't include these? aircraft.make, aircraft.model, engine.make, engine.model
 
 Remaining viable variables:
