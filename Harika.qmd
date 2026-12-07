@@ -6,6 +6,8 @@ editor: visual
 
 ```{r}
 library(tidyverse)
+library(janitor)
+library(tidymodels)
 ```
 
 ```{r}
@@ -397,8 +399,6 @@ cleaned_df <- df |>
 ```
 
 ```{r}
-#| eval: false
-
 #amy
 eda <- cleaned_df |>
   select(-Aircraft.Make, -Aircraft.Model, -Aircraft) |> # drop variables that have outputs we don't know the meaning of/airport ID (dupe of Airport)
@@ -428,7 +428,8 @@ eda <- eda |>
     make_freq >= 20,
     model_freq >= 20
   ) |>
-  select(-airport_freq, -make_freq, -model_freq)
+  select(-airport_freq, -make_freq, -model_freq) |>
+  clean_names()
 
 
 #erin
@@ -443,29 +444,7 @@ clean_data <- eda |>
     height,
     incident_month,
     flight_phase
-  ) |>
-  select(
-    engine_type,
-    engine1_position,
-    engine2_position,
-    engines,
-    faa_region,
-    height,
-    incident_month,
-    flight_phase
   )
-
-
-unique(clean_data$engine_type) #there is a B, D, and a B/D category
-clean_data |> filter(engine_type == "B/D")
-unique(clean_data$engine1_position) # missing position 2
-unique(clean_data$engine2_position) # missing position 2
-unique(clean_data$engines) #all aircrafts are now 2 engines
-unique(clean_data$faa_region) #15 faa regions
-unique(clean_data$height) #fine to keep as is
-unique(clean_data$incident_month) #1-12
-unique(clean_data$flight_phase) #11 different phases
-
 
 #cleaning engine
 clean_data <- clean_data |>
@@ -482,8 +461,6 @@ clean_data <- clean_data |>
     engine_type_clean = replace_na(engine_type_clean, "Unknown")
   )
 
-data_known |> count(engine_type, engine_type_clean)
-
 #cleaning faa region into broader geographic regions
 clean_data <- clean_data |>
   mutate(
@@ -499,10 +476,84 @@ clean_data <- clean_data |>
       TRUE ~ NA_character_
     )
   )
+
+set.seed(2026)
+
+clean_data_id <- clean_data |> mutate(.row_id = row_number())
+
+train_data <- clean_data_id |> slice_sample(prop = 0.8)
+test_data <- clean_data_id |> anti_join(train_data, by = ".row_id")
+
+# Remove the helper ID column
+train_data <- train_data |> select(-.row_id)
+test_data <- test_data |> select(-.row_id)
 ```
 
 ```{r}
 #| label: model
 
+#basic version
+glm(
+  damage ~ visibility +
+    precipitation +
+    state +
+    flight_phase +
+    incident_month +
+    incident_year +
+    new_species_name +
+    warning_issued +
+    speed +
+    operator,
+  data = train_data,
+  family = binomial
+)
+```
 
+
+```{r}
+#| label: fancy-model
+#| eval: false
+
+set.seed(2026)
+
+# 1. Define model with tunable hyperparameters
+log_spec <- logistic_reg(penalty = tune(), mixture = tune()) |>
+  set_engine("glmnet") |>
+  set_mode("classification")
+
+# 2. Preprocessing (glmnet requires numeric dummy variables and scaling)
+rec <- recipe(
+  damage ~ visibility +
+    precipitation +
+    state +
+    aircraft_type +
+    flight_phase +
+    month +
+    year +
+    new_species_name +
+    warning_issued +
+    speed +
+    operator,
+  data = train_data
+) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors())
+
+wf <- workflow() |>
+  add_model(log_spec) |>
+  add_recipe(rec)
+
+# 3. Tune over a space-filling grid with 5-fold CV
+folds <- vfold_cv(train_data, v = 5, strata = outcome)
+grid <- grid_space_filling(penalty(), mixture(), size = 25)
+
+tune_res <- tune_grid(
+  wf,
+  resamples = folds,
+  grid = grid,
+  metrics = metric_set(roc_auc, mn_log_loss)
+)
+
+best_params <- select_best(tune_res, metric = "roc_auc")
 ```
