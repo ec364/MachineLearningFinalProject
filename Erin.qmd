@@ -5,5 +5,506 @@ editor: visual
 ---
 
 ```{r}
+#import libraries and data
+library(tidyverse)
+data <- read_csv("database.csv")
 
+summary(data)
+glimpse(data)
+names(data)
+unique(data$`Species Name`) |>
+  sort()
+
+
+```
+
+```{r}
+#filter out birds
+library(janitor)
+
+data <- read_csv("database.csv") |>
+  clean_names()
+
+data_known <- data |>
+  filter(!is.na(species_name),
+         !str_detect(species_name, "UNKNOWN"))
+
+nrow(data_known)   # should be about 93,000
+
+unknown_labels <- c("UNKNOWN BIRD", "UNKNOWN BIRD OR BAT", "UNKNOWN LARGE BIRD",
+                    "UNKNOWN MEDIUM BIRD", "UNKNOWN SMALL BIRD",
+                    "UNKNOWN TERRESTRIAL MAMMAL")
+
+data_known <- data |>
+  filter(!is.na(species_name),
+         !(species_name %in% unknown_labels))
+```
+
+```{r}
+#missing data
+data_known |> summarise(across(everything(), ~mean(is.na(.))))
+```
+
+```{r}
+#species count
+# Species counts, ranked
+species_counts <- data_known |>
+  count(species_name, sort = TRUE) |>
+  mutate(
+    share      = n / sum(n),
+    cum_share  = cumsum(share),
+    rank       = row_number()
+  )
+
+# 1. Bar chart: top 30 species
+species_counts |>
+  slice_head(n = 30) |>
+  ggplot(aes(x = n, y = fct_reorder(species_name, n))) +
+  geom_col(fill = "steelblue") +
+  scale_x_continuous() +
+  labs(
+    title = "Top 30 species in identified wildlife strikes",
+    x = "Number of strikes",
+    y = NULL
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#how many is under 100, 30, 10 strikes? 
+species_counts |>
+  summarise(
+    total_species    = n(),
+    under_10_strikes = sum(n < 10),
+    under_30_strikes = sum(n < 30),
+    over_100_strikes = sum(n >= 100)
+  )
+```
+
+```{r}
+library(tidyverse)
+library(scales)
+
+# ---- Helpers ----
+plot_cat <- function(df, var, top_n = 15, title = NULL) {
+  df |>
+    mutate(level = fct_na_value_to_level(as.factor({{ var }}), "Missing")) |>
+    count(level, sort = TRUE) |>
+    slice_head(n = top_n) |>
+    mutate(pct = n / nrow(df)) |>
+    ggplot(aes(x = pct, y = fct_reorder(level, pct))) +
+    geom_col(fill = "steelblue") +
+    geom_text(aes(label = percent(pct, accuracy = 0.1)), hjust = -0.1, size = 3) +
+    scale_x_continuous(labels = percent, expand = expansion(mult = c(0, 0.15))) +
+    labs(title = title, x = "Share of strikes", y = NULL) +
+    theme_minimal()
+}
+
+plot_num <- function(df, var, title = NULL, log = FALSE, bins = 50) {
+  p <- df |>
+    filter(!is.na({{ var }}), {{ var }} > 0) |>
+    ggplot(aes(x = {{ var }})) +
+    geom_histogram(bins = bins, fill = "steelblue") +
+    labs(title = title, y = "Strikes") +
+    theme_minimal()
+  if (log) p <- p + scale_x_log10(labels = comma)
+  p
+}
+
+# ---- 0. Overall missingness ----
+features <- c("incident_year", "incident_month", "state", "faa_region",
+              "airport_id", "flight_phase", "height", "speed", "distance",
+              "precipitation", "visibility", "warning_issued",
+              "aircraft_type", "aircraft_mass", "engines", "engine_type",
+              "species_quantity")
+
+data_known |>
+  summarise(across(all_of(features), ~mean(is.na(.)))) |>
+  pivot_longer(everything(), names_to = "feature", values_to = "pct_missing") |>
+  ggplot(aes(x = pct_missing, y = fct_reorder(feature, pct_missing))) +
+  geom_col(fill = "firebrick") +
+  scale_x_continuous(labels = percent) +
+  labs(title = "Missingness by feature (identified-species rows)",
+       x = "Percent missing", y = NULL) +
+  theme_minimal()
+
+# ---- 1. Time ----
+data_known |> count(incident_year) |>
+  ggplot(aes(incident_year, n)) + geom_line(color = "steelblue") + geom_point() +
+  labs(title = "Identified strikes per year", y = "Strikes") + theme_minimal()
+
+data_known |> count(incident_month) |>
+  ggplot(aes(factor(incident_month), n)) + geom_col(fill = "steelblue") +
+  labs(title = "Strikes by month", x = "Month", y = "Strikes") + theme_minimal()
+
+# ---- 2. Location ----
+plot_cat(data_known, state, top_n = 20, title = "Strikes by state (top 20)")
+plot_cat(data_known, faa_region, title = "Strikes by FAA region")
+
+airport_counts <- data_known |> count(airport_id, sort = TRUE) |>
+  mutate(cum_share = cumsum(n) / sum(n), rank = row_number())
+
+airport_counts |> slice_head(n = 20) |>
+  ggplot(aes(n, fct_reorder(airport_id, n))) + geom_col(fill = "steelblue") +
+  labs(title = "Top 20 airports", x = "Strikes", y = NULL) + theme_minimal()
+
+airport_counts |>
+  summarise(n_airports = n(),
+            top_20_share = sum(n[rank <= 20]) / sum(n),
+            top_100_share = sum(n[rank <= 100]) / sum(n),
+            airports_under_10 = sum(n < 10))
+
+# ---- 3. Flight conditions ----
+plot_cat(data_known, flight_phase, title = "Flight phase")
+
+plot_num(data_known, height, "Height (ft), log scale", log = TRUE)
+summary(data_known$height)
+quantile(data_known$height, c(.5, .9, .99, .999), na.rm = TRUE)
+
+plot_num(data_known, speed, "Speed (knots)")
+summary(data_known$speed)
+
+plot_num(data_known, distance, "Distance from airport (miles), log scale", log = TRUE)
+
+# ---- 4. Weather ----
+plot_cat(data_known, precipitation, title = "Precipitation")
+plot_cat(data_known, visibility, title = "Visibility")
+plot_cat(data_known, warning_issued, title = "Warning issued")
+
+# ---- 5. Aircraft ----
+plot_cat(data_known, aircraft_type, title = "Aircraft type")
+plot_cat(data_known, aircraft_mass, title = "Aircraft mass class")
+plot_cat(data_known, engines, title = "Number of engines")
+plot_cat(data_known, engine_type, title = "Engine type")
+
+# ---- 6. Strike itself ----
+plot_cat(data_known, species_quantity, title = "Number of birds struck")
+```
+
+**EDA**
+
+```{r}
+
+
+damage_cols <- c(
+  "radome_damage",
+  "windshield_damage",
+  "nose_damage",
+  "engine1_damage",
+  "engine2_damage",
+  "engine3_damage",
+  "engine4_damage",
+  "propeller_damage",
+  "wing_or_rotor_damage",
+  "fuselage_damage",
+  "landing_gear_damage",
+  "tail_damage",
+  "lights_damage",
+  "other_damage"
+)
+
+data$total_components_damaged <- rowSums(data[, damage_cols], na.rm = TRUE)
+
+data_damage <- data |>
+  mutate(damage_binary = if_else(total_components_damaged > 0, 1, 0))
+mean(data_damage$damage_binary)
+
+names(data_damage)
+data_damage <- data_damage[, c(1:37, 68)] #select only damage overall
+
+data_damage <- data_damage[,order(colnames(data_damage))] #order alphabetically
+
+names(data_damage) #13-25 are mine
+
+#this includes engine1_position, engine2_position, engine3_position, engine4_position, engines, faa_region, fatalities, flight_impact, flight_phase, height, injury_day, flight_impact, flight_phase, height, incident_day, incident_month
+
+damages_eda <- data_damage |>
+  select(13:25)
+
+
+```
+
+```{r}
+
+#what does the data look like
+glimpse(damages_eda)
+summary(damages_eda)
+
+#the positions are a number from 1-7, or 1-5, engines has a min of 1 engine and max of 4 engines, faa regions is a characters, minimum fatalities is 0 and max is 8, flight impact is character, flight phase is character, height has a minimum of 0 and a maximum of 31300, incident day min is 1 and max is 31, the month min is 1 and max is 12
+
+unique(damages_eda$flight_impact)
+#flight impact, not quite sure what this is, i think its how the strike impacted the flight
+unique(damages_eda$flight_phase)
+#there are a lot of them, so i might make new categories for this 
+
+#how much data is missing? 
+
+missing_summary <- damages_eda |>
+  summarise(across(everything(), ~sum(is.na(.)))) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "missing_count"
+  ) |>
+  mutate(
+    missing_percent = missing_count / nrow(damages_eda) * 100
+  ) |>
+  arrange(desc(missing_percent))
+
+missing_summary
+
+#visualization of missing data
+
+missing_summary |>
+  filter(missing_count > 0) |>
+  ggplot(aes(
+    x = reorder(variable, missing_percent),
+    y = missing_percent
+  )) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Percentage of Missing Values by Variable",
+    x = "Variable",
+    y = "Missing Data (%)"
+  ) +
+  theme_minimal()
+
+```
+
+Fatalities, engine4, engine3 have really high percentage of missing data. Fatalities probably wont be a predictor bc fatality and damages prob 1:1. Planes that only have 2 engines will not have engine4 and engine 3 information, so we could either filter for planes that have all 4 engines or planes that only have 2 engines.
+
+```{r}
+#checking on our response variable
+data_damage |>
+  count(damage_binary) |>
+  mutate(
+    percentage = n / sum(n) * 100
+  )
+
+#91% 0 damage, 8.46 damage
+
+```
+
+```{r}
+#eda on numeric variables
+numeric_vars <- c(
+  "fatalities",
+  "height",
+  "engines",
+  "incident_day",
+  "incident_month"
+)
+
+damages_eda |>
+  summarise(across(
+    all_of(numeric_vars),
+    list(
+      mean = ~mean(.x, na.rm = TRUE),
+      median = ~median(.x, na.rm = TRUE),
+      sd = ~sd(.x, na.rm = TRUE),
+      min = ~min(.x, na.rm = TRUE),
+      max = ~max(.x, na.rm = TRUE)
+    )
+  ))
+
+damages_eda |>
+  select(all_of(numeric_vars)) |>
+  pivot_longer(
+    everything(),
+    names_to = "variable",
+    values_to = "value"
+  ) |>
+  ggplot(aes(x = value)) +
+  geom_histogram(bins = 30) +
+  facet_wrap(~variable, scales = "free") +
+  theme_minimal()
+```
+
+```{r}
+#categorical variables
+
+categorical_vars <- c(
+  "engine1_position",
+  "engine2_position",
+  "engine3_position",
+  "engine4_position",
+  "flight_impact",
+  "flight_phase",
+  "engine_type",
+  "faa_region"
+)
+
+damages_eda |>
+  select(all_of(categorical_vars)) |>
+  mutate(across(everything(), as.character)) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "category"
+  ) |>
+  ggplot(aes(x = category)) +
+  geom_bar() +
+  facet_wrap(~variable, scales = "free") +
+  coord_flip() +
+  theme_minimal()
+```
+
+```{r}
+#variables vs damage
+
+ggplot(data_damage,
+       aes(x = flight_phase, fill = flight_impact)) +
+  geom_bar(position = "fill") +
+  labs(
+    title = "Flight Impact by Flight Phase",
+    x = "Flight Phase",
+    y = "Proportion",
+    fill = "Flight Impact"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#variables vs predictor
+
+#flight phase vs damage_rate
+data_damage |>
+  filter(!is.na(damage_binary), !is.na(flight_phase)) |>
+  group_by(flight_phase) |>
+  summarise(
+    n = n(),
+    damage_rate = mean(damage_binary == 1),
+    .groups = "drop"
+  ) |>
+  ggplot(aes(x = reorder(flight_phase, damage_rate),
+             y = damage_rate)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Damage Rate by Flight Phase",
+    x = "Flight Phase",
+    y = "Proportion Resulting in Damage"
+  ) +
+  theme_minimal()
+
+#most damaged happens en route
+
+#height vs damage
+ggplot(
+  data_damage,
+  aes(x = factor(damage_binary), y = height)
+) +
+  geom_boxplot() +
+  labs(
+    title = "Aircraft Height by Damage Status",
+    x = "Damage (0 = No, 1 = Yes)",
+    y = "Height"
+  ) +
+  theme_minimal()
+
+```
+
+```{r}
+
+#month v damage
+data_damage |>
+  filter(!is.na(damage_binary), !is.na(incident_month)) |>
+  group_by(incident_month) |>
+  summarise(
+    damage_rate = mean(damage_binary == 1),
+    n = n(),
+    .groups = "drop"
+  ) |>
+  ggplot(aes(x = incident_month, y = damage_rate)) +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(breaks = 1:12) +
+  labs(
+    title = "Aircraft Damage Rate by Month",
+    x = "Month",
+    y = "Proportion Resulting in Damage"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+data_damage |>
+  filter(!is.na(damage_binary), !is.na(faa_region)) |>
+  group_by(faa_region) |>
+  summarise(
+    damage_rate = mean(damage_binary == 1),
+    n = n(),
+    .groups = "drop"
+  ) |>
+  ggplot(aes(x = reorder(faa_region, damage_rate),
+             y = damage_rate)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Aircraft Damage Rate by FAA Region",
+    x = "FAA Region",
+    y = "Damage Rate"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#cleaning my data 
+library(tidyverse)
+names(damages_eda)
+
+#in the clean data, I got rid of the engine3_position, engine4_position, fatalities, flight_impact, and incident_day
+
+clean_data <- data |>
+  filter(engines <= 2) |>
+  drop_na(engine_type, engine1_position, engine2_position, engines, faa_region, height, incident_month, flight_phase) |>
+  select(engine_type, engine1_position, engine2_position, engines, faa_region, height, incident_month, flight_phase)
+
+
+unique(clean_data$engine_type) #there is a B, D, and a B/D category
+clean_data |> filter(engine_type == "B/D")
+unique(clean_data$engine1_position) # missing position 2
+unique(clean_data$engine2_position) # missing position 2
+unique(clean_data$engines) #all aircrafts are now 2 engines
+unique(clean_data$faa_region) #15 faa regions
+unique(clean_data$height) #fine to keep as is
+unique(clean_data$incident_month) #1-12
+unique(clean_data$flight_phase) #11 different phases
+
+
+
+#cleaning engine 
+clean_data <- clean_data |>
+  mutate(
+    engine_type = str_to_upper(engine_type),
+    engine_type_clean = case_when(
+      engine_type == "A"              ~ "Piston",
+      engine_type %in% c("B", "B/D")  ~ "Turbojet",
+      engine_type %in% c("C", "A/C")  ~ "Turboprop",
+      engine_type == "D"              ~ "Turbofan",
+      engine_type == "F"              ~ "Turboshaft",
+      TRUE                            ~ NA_character_   # X and missing
+    ),
+    engine_type_clean = replace_na(engine_type_clean, "Unknown")
+  )
+
+
+#cleaning faa region into broader geographic regions
+clean_data <- clean_data |>
+  mutate(
+    region_group = case_when(
+      faa_region %in% c("AEA", "ANE")        ~ "Northeast",
+      faa_region == "ASO"                    ~ "Southeast",
+      faa_region %in% c("AGL", "ACE")        ~ "Midwest/Plains",
+      faa_region == "ASW"                    ~ "South Central",
+      faa_region == "ANM"                    ~ "Mountain West",
+      faa_region %in% c("AWP", "AAL")        ~ "Pacific/Alaska",
+      faa_region %in% c("ONT","QUE","P&N","PAC","ATL") ~ "Canada",
+      faa_region == "FGN"                    ~ "Foreign",
+      TRUE                                   ~ NA_character_
+    )
+  )
+
+clean_data
 ```
