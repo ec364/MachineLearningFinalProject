@@ -1,0 +1,559 @@
+---
+title: "Harika"
+format: pdf
+editor: visual
+---
+
+```{r}
+library(tidyverse)
+library(janitor)
+library(tidymodels)
+```
+
+```{r}
+df <- read.csv("database.csv")
+colnames(df)
+damage_cols <- c(
+    "Aircraft.Damage",
+    "Radome.Damage",
+    "Windshield.Damage",
+    "Nose.Damage",
+    "Engine1.Damage",
+    "Engine2.Damage",
+    "Engine3.Damage",
+    "Engine4.Damage",
+    "Propeller.Damage",
+    "Wing.or.Rotor.Damage",
+    "Fuselage.Damage",
+    "Landing.Gear.Damage",
+    "Tail.Damage",
+    "Lights.Damage",
+    "Other.Damage"
+)
+df$Damage <- as.integer(
+    rowSums(df[, damage_cols] == 1, na.rm = TRUE) > 0
+)
+```
+
+```{r}
+exclude_cols <- c(
+  "Radome.Strike",
+  "Radome.Damage",
+  "Windshield.Strike",
+  "Windshield.Damage",
+  "Nose.Strike",
+  "Nose.Damage",
+  "Engine1.Strike",
+  "Engine1.Damage",
+  "Engine2.Strike",
+  "Engine2.Damage",
+  "Engine3.Strike",
+  "Engine3.Damage",
+  "Engine4.Strike",
+  "Engine4.Damage",
+  "Engine.Ingested",
+  "Propeller.Strike",
+  "Propeller.Damage",
+  "Wing.or.Rotor.Strike",
+  "Wing.or.Rotor.Damage",
+  "Fuselage.Strike",
+  "Fuselage.Damage",
+  "Landing.Gear.Strike",
+  "Landing.Gear.Damage",
+  "Tail.Strike",
+  "Tail.Damage",
+  "Lights.Strike",
+  "Lights.Damage",
+  "Other.Strike",
+  "Other.Damage",
+  "Aircraft.Damage"
+)
+
+# Create EDA dataset
+eda_df <- df[, !names(df) %in% exclude_cols]
+
+# Alphabetically order columns
+eda_df <- eda_df[, order(names(eda_df))]
+
+# View column names
+colnames(eda_df)
+```
+
+"Incident.Year"    "Injuries"         "Operator"         "Operator.ID"     
+[29] "Precipitation"    "Record.ID"        "Species.ID"       "Species.Name"     "Species.Quantity" "Speed"            "State"           
+[36] "Visibility"       "Warning.Issued"
+
+```{r}
+df %>%
+  group_by(Visibility) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30) %>%
+  arrange(desc(Damage_Rate))
+
+df %>%
+  group_by(Precipitation) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30) %>%
+  arrange(desc(Damage_Rate))
+```
+
+
+```{r}
+df %>%
+  group_by(Species.Name) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30) %>%
+  arrange(desc(Damage_Rate))
+```
+
+```{r}
+df %>%
+  group_by(Warning.Issued) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30) %>%
+  arrange(desc(Damage_Rate))
+```
+
+```{r}
+df %>%
+  group_by(Incident.Year) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30) |>
+  view()
+
+df %>%
+  group_by(Speed) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30)
+```
+
+```{r}
+df %>%
+  group_by(Operator) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30) %>%
+  arrange(desc(Damage_Rate))
+```
+
+Variables of interest: Visibility, Precipitation, Species.Name, Warning.Issued, Incident.Year, Speed, Operator
+
+
+```{r}
+cleaned_df <- df |>
+  mutate(across(where(is.character), ~ na_if(.x, ""))) |>
+  mutate(across(where(is.character), ~ na_if(.x, "UNKNOWN"))) |>
+  mutate(across(where(is.character), ~ na_if(.x, "NONE"))) |>
+  mutate(
+    Warning.Issued = if_else(Warning.Issued == "n", "N", Warning.Issued),
+    Warning.Issued = if_else(Warning.Issued == "y", "Y", Warning.Issued),
+    New.Species.Name = case_match(
+      toupper(trimws(as.character(Species.Name))),
+      # Waterfowl
+      c(
+        "DUCKS, GEESE, SWANS",
+        "DUCK",
+        "GEESE",
+        "MALLARD",
+        "AMERICAN WIGEON",
+        "COMMON EIDER",
+        "BLUE-WINGED TEAL",
+        "GREEN-WINGED TEAL",
+        "AMERICAN BLACK DUCK",
+        "NORTHERN PINTAIL",
+        "GADWALL",
+        "COMMON GOLDENEYE",
+        "RING-NECKED DUCK",
+        "CANVASBACK",
+        "NORTHERN SHOVELER",
+        "GREATER SCAUP",
+        "WOOD DUCK",
+        "CANADA GOOSE",
+        "SNOW GOOSE",
+        "GREATER WHITE-FRONTED GOOSE",
+        "TUNDRA SWAN"
+      ) ~ "Waterfowl",
+
+      # Gulls, Terns & Seabirds
+      c(
+        "GULL",
+        "LAUGHING GULL",
+        "HERRING GULL",
+        "RING-BILLED GULL",
+        "BONAPARTE'S GULL",
+        "GREAT BLACK-BACKED GULL",
+        "GLAUCOUS-WINGED GULL",
+        "WESTERN GULL",
+        "CALIFORNIA GULL",
+        "FRANKLIN'S GULL",
+        "GLAUCOUS GULL",
+        "TERNS",
+        "COMMON TERN",
+        "BROWN PELICAN",
+        "DOUBLE-CRESTED CORMORANT",
+        "BONIN PETREL",
+        "LAYSAN ALBATROSS",
+        "BLACK-FOOTED ALBATROSS",
+        "WHITE-TAILED TROPICBIRD",
+        "ANHINGA"
+      ) ~ "Gulls, Terns & Seabirds",
+
+      # Shorebirds & Wading Birds
+      c(
+        "SHOREBIRD",
+        "SANDPIPER",
+        "WILSON'S SNIPE",
+        "SEMIPALMATED SANDPIPER",
+        "AMERICAN WOODCOCK",
+        "LEAST SANDPIPER",
+        "WESTERN SANDPIPER",
+        "UPLAND SANDPIPER",
+        "HUDSONIAN GODWIT",
+        "BUFF-BREASTED SANDPIPER",
+        "WILLET",
+        "SANDERLING",
+        "RED KNOT",
+        "SPOTTED SANDPIPER",
+        "DUNLIN",
+        "SOLITARY SANDPIPER",
+        "PLOVERS",
+        "KILLDEER",
+        "PACIFIC GOLDEN-PLOVER",
+        "SEMIPALMATED PLOVER",
+        "AMERICAN GOLDEN-PLOVER",
+        "EGRET",
+        "CATTLE EGRET",
+        "GREAT BLUE HERON",
+        "GREAT EGRET",
+        "YELLOW BITTERN",
+        "SANDHILL CRANE",
+        "AMERICAN COOT"
+      ) ~ "Shorebirds & Wading Birds",
+
+      # Raptors & Vultures
+      c(
+        "HAWK",
+        "BALD EAGLE",
+        "RED-TAILED HAWK",
+        "ROUGH-LEGGED HAWK",
+        "SWAINSON'S HAWK",
+        "COOPER'S HAWK",
+        "NORTHERN HARRIER",
+        "RED-SHOULDERED HAWK",
+        "AMERICAN KESTREL",
+        "PEREGRINE FALCON",
+        "OSPREY",
+        "OWLS",
+        "EASTERN SCREECH-OWL",
+        "BARN OWL",
+        "BARRED OWL",
+        "SNOWY OWL",
+        "GREAT HORNED OWL",
+        "SHORT-EARED OWL",
+        "NEW WORLD VULTURES",
+        "TURKEY VULTURE",
+        "BLACK VULTURE"
+      ) ~ "Raptors & Vultures",
+
+      # Perching Birds
+      c(
+        "BLACKBIRD",
+        "BROWN-HEADED COWBIRD",
+        "GRACKLE",
+        "EASTERN MEADOWLARK",
+        "WESTERN MEADOWLARK",
+        "RED-WINGED BLACKBIRD",
+        "COMMON GRACKLE",
+        "MEADOWLARK",
+        "ORCHARD ORIOLE",
+        "BREWER'S BLACKBIRD",
+        "SPARROW",
+        "FINCH",
+        "WHITE-CROWNED SPARROW",
+        "SNOW BUNTING",
+        "HOUSE SPARROW",
+        "SAVANNAH SPARROW",
+        "LAPLAND LONGSPUR",
+        "WHITE-THROATED SPARROW",
+        "AMERICAN GOLDFINCH",
+        "INDIGO BUNTING",
+        "CHESTNUT MUNIA",
+        "SCALY-BREASTED MUNIA",
+        "SWALLOW",
+        "BARN SWALLOW",
+        "TREE SWALLOW",
+        "PURPLE MARTIN",
+        "CLIFF SWALLOW",
+        "BANK SWALLOW",
+        "NORTHERN ROUGH-WINGED SWALLOW",
+        "WOOD WARBLER",
+        "PALM WARBLER",
+        "NASHVILLE WARBLER",
+        "COMMON YELLOWTHROAT",
+        "YELLOW-RUMPED WARBLER",
+        "NORTHERN WATERTHRUSH",
+        "YELLOW WARBLER",
+        "CROW",
+        "AMERICAN CROW",
+        "BLUE JAY",
+        "COMMON RAVEN",
+        "THRUSHES",
+        "AMERICAN ROBIN",
+        "HERMIT THRUSH",
+        "SWAINSON'S THRUSH",
+        "BROWN THRASHER",
+        "GRAY CATBIRD",
+        "EUROPEAN STARLING",
+        "COMMON MYNA",
+        "PERCHING BIRDS",
+        "WREN",
+        "HORNED LARK",
+        "BLACK-CAPPED CHICKADEE",
+        "CAROLINA CHICKADEE",
+        "CEDAR WAXWING",
+        "CASSIN'S VIREO",
+        "AMERICAN PIPIT",
+        "SCISSOR-TAILED FLYCATCHER",
+        "RUBY-CROWNED KINGLET",
+        "RED-EYED VIREO",
+        "EASTERN PHOEBE"
+      ) ~ "Perching Birds",
+
+      # Pigeons & Doves
+      c(
+        "PIGEONS, DOVES",
+        "DOVE",
+        "ROCK PIGEON",
+        "MOURNING DOVE",
+        "ZEBRA DOVE",
+        "SPOTTED DOVE"
+      ) ~ "Pigeons & Doves",
+
+      # Upland Game Birds
+      c(
+        "RING-NECKED PHEASANT",
+        "WILD TURKEY",
+        "GRAY PARTRIDGE",
+        "PTARMIGANS",
+        "WILLOW PTARMIGAN"
+      ) ~ "Upland Game Birds",
+
+      # Other Specialized Birds
+      c(
+        "SWIFTS",
+        "CHIMNEY SWIFT",
+        "COMMON NIGHTHAWK",
+        "HAIRY WOODPECKER",
+        "YELLOW-BILLED CUCKOO",
+        "PARROTS"
+      ) ~ "Other Specialized Birds",
+
+      # Mammals - split by group
+      c("BRAZILIAN FREE-TAILED BAT", "HOARY BAT", "LITTLE BROWN BAT") ~ "Bats",
+      c("WHITE-TAILED DEER") ~ "Deer",
+      c(
+        "COYOTE",
+        "RED FOX",
+        "DOMESTIC DOG",
+        "DOMESTIC CAT",
+        "BLACK-TAILED JACKRABBIT",
+        "STRIPED SKUNK"
+      ) ~ "Other Mammals",
+
+      # Keep NA as NA; catch any unexpected non-NA strings
+      NA ~ NA_character_,
+      .default = NA
+    )
+  ) |>
+  drop_na(
+    Speed,
+    Visibility,
+    Precipitation, #maybe can reframe it as factor / ordinal by greater obscurity; important to keep categories
+    Species.Name,
+    Warning.Issued,
+    Incident.Year,
+    Speed,
+    Operator,
+    New.Species.Name
+  )
+```
+
+```{r}
+#amy
+eda <- cleaned_df |>
+  select(-Aircraft.Make, -Aircraft.Model, -Aircraft) |> # drop variables that have outputs we don't know the meaning of/airport ID (dupe of Airport)
+  drop_na(
+    Aircraft.Mass,
+    Aircraft.Type,
+    Airport,
+    Distance,
+    Engine.Type,
+    Engine.Make,
+    Engine.Model
+  ) |>
+  filter(
+    if_all(
+      c(Aircraft.Type, Airport, Engine.Type, Engine.Make, Engine.Model),
+      ~ trimws(.) != "" # get rid of empty entries
+    ),
+    Engine.Type != "X" # get rid of engine type "Other"
+  )
+
+eda <- eda |>
+  add_count(Airport, name = "airport_freq") |>
+  add_count(Engine.Make, name = "make_freq") |>
+  add_count(Engine.Model, name = "model_freq") |>
+  filter(
+    airport_freq >= 20,
+    make_freq >= 20,
+    model_freq >= 20
+  ) |>
+  select(-airport_freq, -make_freq, -model_freq) |>
+  clean_names()
+
+
+#erin
+clean_data <- eda |>
+  filter(engines <= 2) |>
+  drop_na(
+    engine_type,
+    engine1_position,
+    engine2_position,
+    engines,
+    faa_region,
+    height,
+    incident_month,
+    flight_phase
+  )
+
+#cleaning engine
+clean_data <- clean_data |>
+  mutate(
+    engine_type = str_to_upper(engine_type),
+    engine_type_clean = case_when(
+      engine_type == "A" ~ "Piston",
+      engine_type %in% c("B", "B/D") ~ "Turbojet",
+      engine_type %in% c("C", "A/C") ~ "Turboprop",
+      engine_type == "D" ~ "Turbofan",
+      engine_type == "F" ~ "Turboshaft",
+      TRUE ~ NA_character_ # X and missing
+    ),
+    engine_type_clean = replace_na(engine_type_clean, "Unknown")
+  )
+
+#cleaning faa region into broader geographic regions
+clean_data <- clean_data |>
+  mutate(
+    region_group = case_when(
+      faa_region %in% c("AEA", "ANE") ~ "Northeast",
+      faa_region == "ASO" ~ "Southeast",
+      faa_region %in% c("AGL", "ACE") ~ "Midwest/Plains",
+      faa_region == "ASW" ~ "South Central",
+      faa_region == "ANM" ~ "Mountain West",
+      faa_region %in% c("AWP", "AAL") ~ "Pacific/Alaska",
+      faa_region %in% c("ONT", "QUE", "P&N", "PAC", "ATL") ~ "Canada",
+      faa_region == "FGN" ~ "Foreign",
+      TRUE ~ NA_character_
+    )
+  )
+
+set.seed(2026)
+
+clean_data_id <- clean_data |> mutate(.row_id = row_number())
+
+train_data <- clean_data_id |> slice_sample(prop = 0.8)
+test_data <- clean_data_id |> anti_join(train_data, by = ".row_id")
+
+# Remove the helper ID column
+train_data <- train_data |> select(-.row_id)
+test_data <- test_data |> select(-.row_id)
+```
+
+```{r}
+#| label: model
+
+#basic version
+glm(
+  damage ~ visibility +
+    precipitation +
+    state +
+    flight_phase +
+    incident_month +
+    incident_year +
+    new_species_name +
+    warning_issued +
+    speed +
+    operator,
+  data = train_data,
+  family = binomial
+)
+```
+
+
+```{r}
+#| label: fancy-model
+#| eval: false
+
+set.seed(2026)
+
+# 1. Define model with tunable hyperparameters
+log_spec <- logistic_reg(penalty = tune(), mixture = tune()) |>
+  set_engine("glmnet") |>
+  set_mode("classification")
+
+# 2. Preprocessing (glmnet requires numeric dummy variables and scaling)
+rec <- recipe(
+  damage ~ visibility +
+    precipitation +
+    state +
+    aircraft_type +
+    flight_phase +
+    month +
+    year +
+    new_species_name +
+    warning_issued +
+    speed +
+    operator,
+  data = train_data
+) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors())
+
+wf <- workflow() |>
+  add_model(log_spec) |>
+  add_recipe(rec)
+
+# 3. Tune over a space-filling grid with 5-fold CV
+folds <- vfold_cv(train_data, v = 5, strata = outcome)
+grid <- grid_space_filling(penalty(), mixture(), size = 25)
+
+tune_res <- tune_grid(
+  wf,
+  resamples = folds,
+  grid = grid,
+  metrics = metric_set(roc_auc, mn_log_loss)
+)
+
+best_params <- select_best(tune_res, metric = "roc_auc")
+```

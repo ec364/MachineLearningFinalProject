@@ -1,0 +1,341 @@
+
+```{r}
+df <- read.csv("database.csv")
+colnames(df) 
+```
+
+```{r}
+damage_cols <- c(
+  "Aircraft.Damage",
+  "Radome.Damage",
+  "Windshield.Damage",
+  "Nose.Damage",
+  "Engine1.Damage",
+  "Engine2.Damage",
+  "Engine3.Damage",
+  "Engine4.Damage",
+  "Propeller.Damage",
+  "Wing.or.Rotor.Damage",
+  "Fuselage.Damage",
+  "Landing.Gear.Damage",
+  "Tail.Damage",
+  "Lights.Damage",
+  "Other.Damage"
+)
+```
+
+```{r}
+df$Damage <- as.integer(
+  rowSums(df[, damage_cols] == 1, na.rm = TRUE) > 0
+)
+```
+
+```{r}
+table(df$Damage)
+```
+
+```{r}
+# Variables to exclude from EDA
+exclude_cols <- c(
+  "Radome.Strike", "Radome.Damage",
+  "Windshield.Strike", "Windshield.Damage",
+  "Nose.Strike", "Nose.Damage",
+  "Engine1.Strike", "Engine1.Damage",
+  "Engine2.Strike", "Engine2.Damage",
+  "Engine3.Strike", "Engine3.Damage",
+  "Engine4.Strike", "Engine4.Damage",
+  "Engine.Ingested",
+  "Propeller.Strike", "Propeller.Damage",
+  "Wing.or.Rotor.Strike", "Wing.or.Rotor.Damage",
+  "Fuselage.Strike", "Fuselage.Damage",
+  "Landing.Gear.Strike", "Landing.Gear.Damage",
+  "Tail.Strike", "Tail.Damage",
+  "Lights.Strike", "Lights.Damage",
+  "Other.Strike", "Other.Damage",
+  "Aircraft.Damage"
+)
+
+# Create EDA dataset
+eda_df <- df[, !names(df) %in% exclude_cols]
+
+# Alphabetically order columns
+eda_df <- eda_df[, order(names(eda_df))]
+
+# View column names
+colnames(eda_df)
+```
+
+first 12 columns: aircraft - engine.type
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+df %>%
+  count(Aircraft, sort = TRUE) %>%
+  slice_head(n = 15) %>%
+  ggplot(aes(x = reorder(Aircraft, n), y = n)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(
+    title = "Top 15 Most Common Aircraft Types",
+    x = "Aircraft Type",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+df %>%
+  group_by(Aircraft) %>%
+  summarise(
+    Total_Strikes = n(),
+    Damage_Count = sum(Damage == 1, na.rm = TRUE),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  arrange(desc(Damage_Rate))
+```
+lots of aircraft here! filter on frequency?
+
+```{r}
+freq <- table(df$Aircraft)
+
+summary(as.numeric(freq))
+```
+
+```{r}
+aircraft_summary <- df %>%
+  group_by(Aircraft) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30) %>%
+  arrange(desc(Damage_Rate))
+
+aircraft_summary
+```
+
+```{r}
+freq <- table(df$Aircraft.Make)
+
+summary(as.numeric(freq))
+```
+
+
+```{r}
+df %>%
+  group_by(Aircraft.Make) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 30) %>%
+  arrange(desc(Damage_Rate))
+```
+
+```{r}
+freq <- table(df$Aircraft.Type)
+freq
+```
+idk what these are
+
+```{r}
+freq <- table(df$Aircraft.Model)
+freq
+```
+also no idea what these mean?
+
+```{r}
+freq <- table(df$Airport)
+#freq
+summary(as.numeric(freq))
+```
+
+```{r}
+df %>%
+  group_by(Airport) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 10) %>%
+  arrange(desc(Damage_Rate))
+```
+```{r}
+freq <- table(df$Distance)
+summary(as.numeric(freq))
+```
+
+
+```{r}
+library(ggplot2)
+
+ggplot(df, aes(x = Distance, y = mean(Damage == 1, na.rm = TRUE))) +
+  geom_jitter(height = 0.05, width = 0, alpha = 0.25) +
+  geom_smooth(
+    method = "glm",
+    method.args = list(family = "binomial"),
+    color = "blue",
+    se = TRUE
+  ) +
+  labs(
+    x = "Distance",
+    y = "Damage (0 = No, 1 = Yes)",
+    title = "Distance vs. Damage Probability"
+  ) +
+  theme_minimal()
+```
+```{r}
+eda <- df |>
+  select(Aircraft, Aircraft.Make, Aircraft.Mass, Aircraft.Model, Aircraft.Type,
+         Airport, Airport.ID, Distance, Engine.Make, Engine.Model, Engine.Type, Damage) |>
+  mutate(Engine.Type = toupper(trimws(Engine.Type)))   # fixes stray lowercase 'c'
+
+dim(eda)
+```
+
+## Plot Helper
+```{r}
+plot_counts <- function(d, var, top_n = 15, title = var,
+                        keep_order = FALSE, horizontal = TRUE) {
+  tab <- d |>
+    mutate(level = ifelse(is.na(.data[[var]]), "Missing", as.character(.data[[var]]))) |>
+    count(level, name = "n") |>
+    mutate(pct = n / sum(n))
+
+  n_levels <- nrow(tab)
+  shown <- tab |> arrange(desc(n)) |> slice_head(n = top_n)
+  covered <- sum(shown$n) / sum(tab$n)
+
+  shown$level <- if (keep_order) factor(shown$level, levels = sort(unique(shown$level)))
+                 else fct_reorder(shown$level, shown$n)
+
+  p <- ggplot(shown, aes(level, n, fill = level == "Missing")) +
+    geom_col(show.legend = FALSE) +
+    geom_text(aes(label = percent(pct, accuracy = 0.1)), hjust = if (horizontal) -0.1 else 0.5,
+              vjust = if (horizontal) 0.5 else -0.4, size = 3) +
+    scale_fill_manual(values = c(`FALSE` = "#2e86c1", `TRUE` = "grey60")) +
+    scale_y_continuous(labels = comma, expand = expansion(mult = c(0, 0.15))) +
+    labs(x = NULL, y = "Number of strikes", title = title,
+         subtitle = sprintf("%s levels; showing top %d (covering %s of records)",
+                            comma(n_levels), min(top_n, n_levels), percent(covered, accuracy = 0.1)))
+  if (horizontal) p + coord_flip() else p
+}
+```
+
+# Damage Distribution
+```{r}
+library(scales)
+eda |>
+  count(Damage) |>
+  mutate(label = ifelse(Damage == 1, "Damage", "No damage"), pct = n / sum(n)) |>
+  ggplot(aes(label, n)) +
+  geom_col(fill = "#2e86c1") +
+  geom_text(aes(label = paste0(comma(n), " (", percent(pct, accuracy = 0.1), ")")), vjust = -0.4) +
+  scale_y_continuous(labels = comma, expand = expansion(mult = c(0, 0.12))) +
+  labs(x = NULL, y = "Strikes", title = "Distribution of Damage")
+```
+```{r}
+## Aircraft.Mass (weight class 1 = lightest, 5 = heaviest)
+
+plot_counts(eda, "Aircraft.Mass", keep_order = TRUE, horizontal = FALSE,
+            title = "Distribution of Aircraft.Mass")
+```
+don't know what this corresponds with
+
+```{r}
+plot_counts(eda, "Engine.Type", keep_order = TRUE, horizontal = FALSE,
+            title = "Distribution of Engine.Type")
+```
+
+```{r}
+eda |>
+  filter(!is.na(Distance)) |>
+  ggplot(aes(Distance)) +
+  geom_histogram(bins = 60, fill = "#2e86c1") +
+  scale_y_log10(labels = comma) +
+  labs(y = "Count (log scale)", title = "Distribution of Distance (all observed values)")
+```
+Distance 0 
+```{r}
+library(forcats)
+eda |>
+  mutate(group = case_when(is.na(Distance) ~ "Missing",
+                           Distance == 0   ~ "Exactly 0",
+                           TRUE            ~ "Greater than 0")) |>
+  count(group) |>
+  mutate(pct = n / sum(n)) |>
+  ggplot(aes(fct_reorder(group, n), n, fill = group)) +
+  geom_col(show.legend = FALSE) +
+  geom_text(aes(label = percent(pct, accuracy = 0.1)), vjust = -0.4) +
+  scale_y_continuous(labels = comma, expand = expansion(mult = c(0, 0.12))) +
+  scale_fill_manual(values = c(Missing = "grey60", `Exactly 0` = "#c0392b", `Greater than 0` = "#2e86c1")) +
+  labs(x = NULL, y = "Strikes", title = "How much of Distance is 0, positive, or missing?")
+```
+positive only
+```{r}
+eda |>
+  filter(!is.na(Distance), Distance > 0) |>
+  ggplot(aes(Distance)) +
+  geom_histogram(bins = 40, fill = "#2e86c1") +
+  scale_x_log10(labels = comma) +
+  labs(x = "Distance (log scale)", y = "Strikes",
+       title = "Distribution of Distance, positive values only")
+```
+```{r}
+plot_counts(eda, "Airport", top_n = 20, title = "Airport: 20 most frequent")
+```
+
+```{r}
+plot_counts(eda, "Aircraft", top_n = 20, title = "Aircraft: 20 most frequent")
+```
+```{r}
+plot_counts(eda, "Aircraft.Make",  top_n = 15, title = "Aircraft.Make: 15 most frequent codes")
+plot_counts(eda, "Aircraft.Model", top_n = 15, title = "Aircraft.Model: 15 most frequent codes")
+plot_counts(eda, "Engine.Make",    top_n = 15, title = "Engine.Make: 15 most frequent codes")
+plot_counts(eda, "Engine.Model",   top_n = 15, title = "Engine.Model: 15 most frequent codes")
+```
+```{r}
+df |> 
+  filter(Engine.Make == 1)
+```
+
+
+no lookup - don't include these? aircraft.make, aircraft.model, engine.make, engine.model
+
+Remaining viable variables:
+1. "Aircraft" 
+2. "Aircraft.Mass"
+3. "Aircraft.Type" (we're also not told what this is at all) 
+4. "Airport" 
+5. "Distance" 
+6. "Engine.Type" (don't know what this stands for at all)
+
+```{r}
+plot_by_damage <- function(d, var, top_n = 10, title = var) {
+  tab <- d |>
+    mutate(level = ifelse(is.na(.data[[var]]), "Missing", as.character(.data[[var]])),
+           Damage = factor(Damage, levels = c(0, 1), labels = c("No damage", "Damage"))) |>
+    count(Damage, level) |>
+    group_by(Damage) |>
+    mutate(share = n / sum(n)) |>
+    ungroup()
+  top <- tab |> group_by(level) |> summarise(n = sum(n)) |> arrange(desc(n)) |> slice_head(n = top_n) |> pull(level)
+  tab |>
+    filter(level %in% top) |>
+    ggplot(aes(factor(level, levels = sort(top)), share, fill = Damage)) +
+    geom_col(position = "dodge") +
+    scale_y_continuous(labels = percent) +
+    scale_fill_manual(values = c(`No damage` = "grey60", Damage = "#c0392b")) +
+    labs(x = NULL, y = "Share within group", fill = NULL, title = title)
+}
+```
+
+```{r}
+plot_by_damage(eda, "Aircraft.Mass", title = "Aircraft.Mass: damaging vs non-damaging strikes")
+plot_by_damage(eda, "Aircraft", title = "Aircraft: damaging vs non-damaging strikes")
+plot_by_damage(eda, "Airport", title = "Airport: damaging vs non-damaging strikes") 
+plot_by_damage(eda, "Distance", title = "Distance: damaging vs non-damaging strikes")
+```
+
