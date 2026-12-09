@@ -397,6 +397,67 @@ clean_data <- clean_data |>
     )
   )
 
+# Transform Variables into factored, ordered, etc. 
+
+clean_data <- clean_data |>
+  mutate(
+    # Nominal categorical variables
+    engine_type_clean = factor(engine_type_clean),
+    engine1_position = factor(engine1_position),
+    engine2_position = factor(engine2_position),
+    engine_make = factor(engine_make),
+    engine_model = factor(engine_model),
+    aircraft_type = factor(aircraft_type),
+    faa_region = factor(faa_region),
+    region_group = factor(region_group),
+    airport = factor(airport),
+    flight_phase = factor(flight_phase),
+    precipitation = factor(precipitation),
+    visibility = factor(visibility),
+    warning_issued = factor(warning_issued),
+    operator = factor(operator),
+    new_species_name = factor(new_species_name),
+
+    # Ordered categorical variables
+    aircraft_mass = factor(
+      aircraft_mass,
+      levels = 1:5,
+      ordered = TRUE
+    ),
+
+    species_quantity = factor(
+      species_quantity,
+      levels = c("1", "2-10", "11-100", "Over 100"),
+      ordered = TRUE
+    ),
+
+    # Month: categorical, not numerical
+    incident_month = factor(
+      incident_month,
+      levels = 1:12
+    ),
+
+    # Numerical variables
+    engines = as.integer(engines),
+    incident_year = as.numeric(incident_year),
+    height = as.numeric(height),
+    speed = as.numeric(speed),
+    distance = as.numeric(distance),
+
+    # Binary response
+    damage = factor(
+      damage,
+      levels = c(0, 1),
+      labels = c("No", "Yes")
+    )
+  )
+```
+
+```{r}
+clean_data
+```
+
+```{r}
 set.seed(2026)
 
 clean_data_id <- clean_data |> mutate(.row_id = row_number())
@@ -483,4 +544,4 @@ clean_data |>
   map(~ count(data.frame(value = .x), value, sort = TRUE))
 ```
 
-## Transforming Vars into Factors, Ordered, etc. 
+## Var Selection
