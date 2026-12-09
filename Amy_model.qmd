@@ -545,3 +545,416 @@ clean_data |>
 ```
 
 ## Var Selection
+
+### Justify Using EDA
+
+```{r}
+library(tidyverse)
+library(janitor)
+library(patchwork)
+
+# Start with cleaned dataset
+eda_data <- clean_data
+
+# Remove IDs, redundant variables, and potential leakage
+exclude_eda <- c(
+  "record_id",
+  "operator_id",
+  "airport_id",
+  "species_id",
+  "species_name",       # use new_species_name instead
+  "engine_type",        # use engine_type_clean instead
+  "fatalities",
+  "injuries",
+  "flight_impact"
+)
+
+# Also remove individual strike/damage variables
+# These should not predict Damage because Damage was constructed from them
+# Remove component damage/strike variables, but preserve outcome
+exclude_eda <- names(clean_data)[
+  str_detect(
+    names(clean_data),
+    regex("strike|damage", ignore_case = TRUE)
+  ) &
+    names(clean_data) != "damage"
+]
+
+eda_data <- clean_data |>
+  select(-any_of(exclude_eda))
+```
+
+```{r}
+# Variables that should be treated as categorical
+categorical_vars <- c(
+  "engine_type_clean",
+  "engine1_position",
+  "engine2_position",
+  "engine_make",
+  "engine_model",
+  "aircraft_type",
+  "aircraft_mass",
+  "faa_region",
+  "region_group",
+  "airport",
+  "incident_month",
+  "flight_phase",
+  "visibility",
+  "precipitation",
+  "warning_issued",
+  "operator",
+  "new_species_name"
+)
+
+# Convert these to factors if they exist
+eda_data <- eda_data |>
+  mutate(
+    across(
+      any_of(categorical_vars),
+      as.factor
+    ),
+    damage = factor(damage, levels = c("No", "Yes"))
+  )
+
+# Automatically identify predictor types
+numeric_vars <- eda_data |>
+  select(where(is.numeric)) |>
+  names()
+
+categorical_vars <- eda_data |>
+  select(where(is.factor), where(is.character)) |>
+  select(-any_of("damage")) |>
+  names()
+
+# Remove response from predictor lists
+numeric_vars <- setdiff(numeric_vars, "damage")
+
+print(numeric_vars)
+print(categorical_vars)
+```
+
+```{r}
+
+# Function to generate numerical EDA plots
+
+numeric_eda <- function(var) {
+
+  # Keep only valid observations for this variable
+  d <- eda_data |>
+    transmute(
+      x = as.numeric(.data[[var]]),
+      damage = damage
+    ) |>
+    filter(is.finite(x), !is.na(damage))
+
+  # Handle variables with no usable observations
+  if (nrow(d) == 0) {
+    return(
+      ggplot() +
+        annotate(
+          "text", x = 1, y = 1,
+          label = paste("No valid observations for", var)
+        ) +
+        theme_void()
+    )
+  }
+
+  # Check number of unique values
+  n_unique <- n_distinct(d$x)
+
+  # ==========================================
+  # CASE 1: DISCRETE NUMERICAL VARIABLES
+  # ==========================================
+
+  if (n_unique <= 10) {
+
+    # Count observations by value and damage
+    p1 <- ggplot(
+      d,
+      aes(x = factor(x), fill = damage)
+    ) +
+      geom_bar(position = "dodge") +
+      labs(
+        title = paste("Distribution of", var, "by Damage"),
+        x = var,
+        y = "Number of observations",
+        fill = "Damage"
+      ) +
+      theme_minimal()
+
+    # Calculate damage rate for each value
+    rate_data <- d |>
+      group_by(x) |>
+      summarise(
+        n = n(),
+        damage_rate = mean(damage == "Yes"),
+        .groups = "drop"
+      )
+
+    p2 <- ggplot(
+      rate_data,
+      aes(x = factor(x), y = damage_rate)
+    ) +
+      geom_col(fill = "steelblue", alpha = 0.8) +
+      geom_text(
+        aes(label = paste0(
+          scales::percent(damage_rate, accuracy = 0.1),
+          "\nn=", n
+        )),
+        vjust = -0.2,
+        size = 3
+      ) +
+      scale_y_continuous(
+        labels = scales::percent,
+        expand = expansion(mult = c(0, 0.2))
+      ) +
+      labs(
+        title = paste("Damage Rate by", var),
+        x = var,
+        y = "Damage Rate"
+      ) +
+      theme_minimal()
+
+    return(p1 / p2)
+  }
+
+  # ==========================================
+  # CASE 2: CONTINUOUS NUMERICAL VARIABLES
+  # ==========================================
+
+  # Distribution by damage status
+  p1 <- ggplot(
+    d,
+    aes(x = x, fill = damage)
+  ) +
+    geom_histogram(
+      bins = 35,
+      alpha = 0.6,
+      position = "identity"
+    ) +
+    facet_wrap(~damage, scales = "free_y") +
+    labs(
+      title = paste("Distribution of", var, "by Damage"),
+      x = var,
+      y = "Number of observations"
+    ) +
+    theme_minimal() +
+    theme(legend.position = "none")
+
+  # Boxplot
+  p2 <- ggplot(
+    d,
+    aes(x = damage, y = x, fill = damage)
+  ) +
+    geom_boxplot(outlier.alpha = 0.15) +
+    labs(
+      title = paste(var, "vs. Damage"),
+      x = "Aircraft Damage",
+      y = var
+    ) +
+    theme_minimal() +
+    theme(legend.position = "none")
+
+  # Divide observations into 10 groups
+  binned_data <- d |>
+    mutate(bin = ntile(x, 10)) |>
+    group_by(bin) |>
+    summarise(
+      mean_value = mean(x),
+      damage_rate = mean(damage == "Yes"),
+      n = n(),
+      .groups = "drop"
+    )
+
+  # Damage rate across numerical values
+  p3 <- ggplot(
+    binned_data,
+    aes(x = mean_value, y = damage_rate)
+  ) +
+    geom_point(aes(size = n)) +
+    geom_line() +
+    scale_y_continuous(
+      labels = scales::percent
+    ) +
+    labs(
+      title = paste("Damage Rate Across", var),
+      x = var,
+      y = "Damage Rate",
+      size = "Sample Size"
+    ) +
+    theme_minimal()
+
+  return(p1 / p2 / p3)
+}
+
+
+# Run for EVERY numerical predictor
+numeric_plots <- map(numeric_vars, numeric_eda)
+
+# View plots
+numeric_plots
+```
+
+```{r}
+categorical_eda <- function(var) {
+
+  # Calculate damage rate for every category
+  summary_data <- eda_data |>
+    filter(!is.na(.data[[var]]), !is.na(damage)) |>
+    group_by(category = as.character(.data[[var]])) |>
+    summarise(
+      n = n(),
+      damaged = sum(damage == "Yes"),
+      damage_rate = damaged / n,
+      .groups = "drop"
+    )
+
+  # Keep top 20 categories for visualization
+  plot_data <- summary_data |>
+    slice_max(n, n = 20, with_ties = FALSE) |>
+    mutate(
+      category = fct_reorder(category, damage_rate)
+    )
+
+  p1 <- ggplot(
+    plot_data,
+    aes(x = category, y = damage_rate)
+  ) +
+    geom_col(fill = "steelblue", alpha = 0.8) +
+    geom_text(
+      aes(label = paste0("n=", n)),
+      hjust = -0.1,
+      size = 3
+    ) +
+    coord_flip() +
+    scale_y_continuous(
+      labels = scales::percent,
+      expand = expansion(mult = c(0, 0.2))
+    ) +
+    labs(
+      title = paste("Damage Rate by", var),
+      x = var,
+      y = "Damage Rate"
+    ) +
+    theme_minimal()
+
+  p2 <- ggplot(
+    plot_data,
+    aes(x = category, y = n)
+  ) +
+    geom_col(fill = "darkorange", alpha = 0.8) +
+    coord_flip() +
+    labs(
+      title = paste("Frequency of", var),
+      x = var,
+      y = "Number of observations"
+    ) +
+    theme_minimal()
+  return(p1 / p2)
+}
+
+# Run for EVERY categorical predictor
+categorical_plots <- map(categorical_vars, categorical_eda)
+
+# View plots
+categorical_plots
+```
+
+```{r}
+# Display numerical plots
+for (i in seq_along(numeric_vars)) {
+  print(numeric_eda(numeric_vars[i]))
+}
+
+# Display categorical plots
+for (i in seq_along(categorical_vars)) {
+  print(categorical_eda(categorical_vars[i]))
+}
+```
+
+```{r}
+numeric_summary <- eda_data |>
+  group_by(damage) |>
+  summarise(
+    across(
+      all_of(numeric_vars),
+      list(
+        mean = ~ mean(.x, na.rm = TRUE),
+        median = ~ median(.x, na.rm = TRUE),
+        sd = ~ sd(.x, na.rm = TRUE)
+      ),
+      .names = "{.col}_{.fn}"
+    ),
+    .groups = "drop"
+  )
+
+print(numeric_summary)
+```
+
+```{r}
+categorical_summary <- map_dfr(categorical_vars, function(var) {
+
+  eda_data |>
+    filter(!is.na(.data[[var]]), !is.na(damage)) |>
+    group_by(category = as.character(.data[[var]])) |>
+    summarise(
+      variable = var,
+      n = n(),
+      damaged = sum(damage == "Yes"),
+      damage_rate = mean(damage == "Yes"),
+      .groups = "drop"
+    )
+})
+
+print(categorical_summary)
+```
+
+```{r}
+library(effectsize)
+
+# Numerical associations
+numeric_associations <- map_dfr(numeric_vars, function(var) {
+
+  temp <- eda_data |>
+    select(all_of(var), damage) |>
+    drop_na()
+
+  tibble(
+    variable = var,
+    association = abs(
+      cor(temp[[var]], as.integer(temp$damage == "Yes"))
+    ),
+    type = "Numerical"
+  )
+})
+
+# Categorical associations
+categorical_associations <- map_dfr(categorical_vars, function(var) {
+
+  temp <- eda_data |>
+    select(all_of(var), damage) |>
+    drop_na()
+
+  # Remove unused factor levels
+  temp <- droplevels(temp)
+
+  result <- effectsize::cramers_v(
+    table(temp[[var]], temp$damage)
+  )
+
+  tibble(
+    variable = var,
+    association = result$Cramers_v,
+    type = "Categorical"
+  )
+})
+
+# Combine and rank
+associations <- bind_rows(
+  numeric_associations,
+  categorical_associations
+) |>
+  arrange(desc(association))
+
+print(associations)
+```
