@@ -861,18 +861,6 @@ categorical_plots
 ```
 
 ```{r}
-# Display numerical plots
-for (i in seq_along(numeric_vars)) {
-  print(numeric_eda(numeric_vars[i]))
-}
-
-# Display categorical plots
-for (i in seq_along(categorical_vars)) {
-  print(categorical_eda(categorical_vars[i]))
-}
-```
-
-```{r}
 numeric_summary <- eda_data |>
   group_by(damage) |>
   summarise(
@@ -910,51 +898,270 @@ print(categorical_summary)
 ```
 
 ```{r}
-library(effectsize)
+# Summary of unique values for every predictor
+category_check <- eda_data |>
+  select(-damage) |>
+  summarise(
+    across(
+      everything(),
+      ~ n_distinct(.x, na.rm = TRUE)
+    )
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "n_unique"
+  ) |>
+  mutate(
+    status = case_when(
+      n_unique == 0 ~ "All missing",
+      n_unique == 1 ~ "Only 1 category/value",
+      n_unique > 1 ~ "Multiple categories/values"
+    )
+  ) |>
+  arrange(n_unique)
 
-# Numerical associations
-numeric_associations <- map_dfr(numeric_vars, function(var) {
+print(category_check, n = Inf)
+```
 
-  temp <- eda_data |>
-    select(all_of(var), damage) |>
-    drop_na()
+EXCLUDE: aircraft_type, engines, engine3_position
 
-  tibble(
-    variable = var,
-    association = abs(
-      cor(temp[[var]], as.integer(temp$damage == "Yes"))
-    ),
-    type = "Numerical"
+```{r}
+# Variables with only one unique value
+single_value_vars <- category_check |>
+  filter(n_unique <= 1)
+
+# Variables with multiple unique values
+multiple_value_vars <- category_check |>
+  filter(n_unique > 1)
+
+# Print results
+single_value_vars
+multiple_value_vars
+```
+
+## Modeling
+
+### Variable Selection
+
+```{r}
+train_data
+```
+
+```{r}
+library(tidyverse)
+library(glmnet)
+
+# Specify exactly which predictors to use
+predictor_vars <- c(
+  "engine_type_clean",
+  "engine1_position",
+  "engine2_position",
+  # Excluding engines
+  "engine_make",
+  "engine_model",
+  "aircraft_mass",
+  "faa_region",
+  "airport",
+  "incident_month",
+  "incident_year",
+  "flight_phase",
+  "height",
+  "distance",
+  "speed",
+  "visibility",
+  "precipitation",
+  "warning_issued",
+  "operator",
+  "new_species_name"
+)
+
+# Check that all requested variables exist
+missing_vars <- setdiff(
+  c(predictor_vars, "damage"),
+  names(train_data)
+)
+
+if (length(missing_vars) > 0) {
+  stop(
+    "These variables are missing from train_data: ",
+    paste(missing_vars, collapse = ", ")
+  )
+}
+
+# Keep only selected predictors and outcome
+enet_data <- train_data |>
+  select(all_of(c(predictor_vars, "damage")))
+
+# Convert categorical variables to factors
+categorical_vars <- c(
+  "engine_type_clean",
+  "engine1_position",
+  "engine2_position",
+  "engine_make",
+  "engine_model",
+  "aircraft_mass",
+  "faa_region",
+  "airport",
+  "incident_month",
+  "flight_phase",
+  "visibility",
+  "precipitation",
+  "warning_issued",
+  "operator",
+  "new_species_name"
+)
+
+enet_data <- enet_data |>
+  mutate(
+    across(all_of(categorical_vars), as.factor)
+  )
+```
+
+```{r}
+# Create predictor matrix
+x <- model.matrix(
+  damage ~ .,
+  data = enet_data
+)[, -1, drop = FALSE]
+
+# Create binary response
+y <- as.integer(enet_data$damage == "Yes")
+
+# Check dimensions
+dim(x)
+table(y)
+```
+
+Elastic Net with 5 fold CV
+
+```{r}
+# Stratified 5-fold cross-validation
+set.seed(123)
+
+foldid <- integer(length(y))
+
+for (class in unique(y)) {
+  idx <- which(y == class)
+
+  foldid[idx] <- sample(
+    rep(1:5, length.out = length(idx))
+  )
+}
+
+# Test different alpha values
+alpha_grid <- seq(0, 1, by = 0.1)
+
+# Run cross-validation
+enet_results <- map(alpha_grid, function(a) {
+
+  cv.glmnet(
+    x = x,
+    y = y,
+    family = "binomial",
+    alpha = a,
+    type.measure = "deviance",
+    nfolds = 5,
+    foldid = foldid,
+    standardize = TRUE
   )
 })
 
-# Categorical associations
-categorical_associations <- map_dfr(categorical_vars, function(var) {
+names(enet_results) <- paste0("alpha_", alpha_grid)
 
-  temp <- eda_data |>
-    select(all_of(var), damage) |>
-    drop_na()
-
-  # Remove unused factor levels
-  temp <- droplevels(temp)
-
-  result <- effectsize::cramers_v(
-    table(temp[[var]], temp$damage)
+# Compare cross-validation errors
+alpha_results <- tibble(
+  alpha = alpha_grid,
+  cv_deviance = map_dbl(
+    enet_results,
+    ~ min(.x$cvm)
   )
-
-  tibble(
-    variable = var,
-    association = result$Cramers_v,
-    type = "Categorical"
-  )
-})
-
-# Combine and rank
-associations <- bind_rows(
-  numeric_associations,
-  categorical_associations
 ) |>
-  arrange(desc(association))
+  arrange(cv_deviance)
 
-print(associations)
+print(alpha_results)
+
+# Identify best alpha
+best_alpha <- alpha_results$alpha[1]
+
+best_enet <- enet_results[[which(alpha_grid == best_alpha)]]
+
+cat("Best alpha:", best_alpha, "\n")
+cat("Best lambda:", best_enet$lambda.min, "\n")
+cat("Lambda 1se:", best_enet$lambda.1se, "\n")
+```
+
+```{r}
+# Compare alpha values
+ggplot(alpha_results, aes(x = alpha, y = cv_deviance)) +
+  geom_line() +
+  geom_point(size = 3) +
+  labs(
+    title = "Elastic Net: Alpha Selection",
+    x = "Alpha",
+    y = "Cross-Validated Deviance"
+  ) +
+  theme_minimal()
+
+# Cross-validation plot for best alpha
+plot(best_enet)
+```
+
+```{r}
+# Extract coefficients
+enet_coef <- coef(
+  best_enet,
+  s = "lambda.1se"
+)
+
+# Identify nonzero coefficients
+enet_selected <- tibble(
+  predictor = rownames(enet_coef),
+  coefficient = as.numeric(enet_coef)
+) |>
+  filter(
+    coefficient != 0,
+    predictor != "(Intercept)"
+  ) |>
+  arrange(desc(abs(coefficient)))
+
+print(enet_selected)
+```
+
+Holding other predictors constant, strikes involving Perching Birds have lower estimated damage odds than strikes involving the reference wildlife category. e\^-0.375 =0.687
+
+takeoff run has higher estimated damage odds (compared to reference flight phase), e\^0.226 =1.254
+
+landing roll has lower estimated damage odds (compared to reference flight phase), e\^-0.055 =0.946
+
+```{r}
+# Map dummy columns to original variables
+term_mapping <- tibble(
+  predictor = colnames(x),
+  variable = attr(
+    model.matrix(damage ~ ., data = enet_data),
+    "assign"
+  )[-1]
+)
+
+# Get original formula term names
+term_names <- attr(
+  terms(damage ~ ., data = enet_data),
+  "term.labels"
+)
+
+term_mapping <- term_mapping |>
+  mutate(variable = term_names[variable])
+
+# Identify selected original variables
+selected_variables <- enet_selected |>
+  inner_join(term_mapping, by = "predictor") |>
+  distinct(variable) |>
+  arrange(variable)
+
+print(selected_variables)
+```
+
+```{r}
+table(enet_data$damage, useNA = "ifany")
 ```
