@@ -1,0 +1,677 @@
+---
+title: "Amy_datacleaning"
+format: pdf
+editor: visual
+---
+
+## Load in Data
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+df <- read.csv("database.csv")
+colnames(df) 
+
+damage_cols <- c(
+  "Aircraft.Damage",
+  "Radome.Damage",
+  "Windshield.Damage",
+  "Nose.Damage",
+  "Engine1.Damage",
+  "Engine2.Damage",
+  "Engine3.Damage",
+  "Engine4.Damage",
+  "Propeller.Damage",
+  "Wing.or.Rotor.Damage",
+  "Fuselage.Damage",
+  "Landing.Gear.Damage",
+  "Tail.Damage",
+  "Lights.Damage",
+  "Other.Damage"
+)
+
+df$Damage <- as.integer(
+  rowSums(df[, damage_cols] == 1, na.rm = TRUE) > 0
+)
+
+# Variables to exclude from EDA
+exclude_cols <- c(
+  "Radome.Strike", "Radome.Damage",
+  "Windshield.Strike", "Windshield.Damage",
+  "Nose.Strike", "Nose.Damage",
+  "Engine1.Strike", "Engine1.Damage",
+  "Engine2.Strike", "Engine2.Damage",
+  "Engine3.Strike", "Engine3.Damage",
+  "Engine4.Strike", "Engine4.Damage",
+  "Engine.Ingested",
+  "Propeller.Strike", "Propeller.Damage",
+  "Wing.or.Rotor.Strike", "Wing.or.Rotor.Damage",
+  "Fuselage.Strike", "Fuselage.Damage",
+  "Landing.Gear.Strike", "Landing.Gear.Damage",
+  "Tail.Strike", "Tail.Damage",
+  "Lights.Strike", "Lights.Damage",
+  "Other.Strike", "Other.Damage",
+  "Aircraft.Damage"
+)
+
+# Create EDA dataset
+eda <- df[, !names(df) %in% exclude_cols]
+
+# Alphabetically order columns
+eda <- eda[, order(names(eda_df))]
+
+# first step - drop the NA values
+
+eda <- eda |>
+  select(-Aircraft.Make, -Aircraft.Model) |> # drop variables that have outputs we don't know the meaning of/airport ID (dupe of Airport)  commented out Aircraft drop for now
+  drop_na(
+    Aircraft.Mass,
+    Aircraft.Type,
+    Airport,
+    Distance,
+    Engine.Type,
+    Engine.Make,
+    Engine.Model
+  ) |>
+  filter(
+    if_all(
+      c(Aircraft.Type, Airport, Engine.Type,
+        Engine.Make, Engine.Model),
+      ~ trimws(.) != "" # get rid of empty entries 
+    ),
+    Engine.Type != "X" # get rid of engine type "Other"
+  )
+
+eda <- eda |>
+  add_count(Airport, name = "airport_freq") |>
+  add_count(Engine.Make, name = "make_freq") |>
+  add_count(Engine.Model, name = "model_freq") |>
+  filter(
+    airport_freq >= 20,
+    make_freq >= 20,
+    model_freq >= 20
+  ) |>
+  select(-make_freq, -model_freq)
+```
+
+```{r}
+vars <- c(
+  "Aircraft", "Aircraft.Mass", "Aircraft.Type", "Airport",
+  "Distance", "Engine.Type", "Engine.Make", "Engine.Model"
+)
+library(tidyr)
+
+eda |>
+  count(Damage) |>
+  mutate(
+    proportion = n / sum(n),
+    percentage = proportion * 100
+  )
+```
+
+flight phase and distance correlation
+
+```{r}
+eda |>
+  filter(!is.na(Distance), !is.na(Flight.Phase)) |>
+  ggplot(aes(x = Flight.Phase, y = Distance)) +
+  geom_boxplot(outlier.alpha = 0.2) +
+  coord_flip() +
+  labs(
+    title = "Distance Distribution by Flight Phase",
+    x = "Flight Phase",
+    y = "Distance (log scale)"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+library(effectsize)
+
+model <- lm(log1p(Distance) ~ Flight.Phase, data = eda)
+
+eta_squared(model)
+```
+
+keep both for now!
+
+```{r}
+eda |>
+  summarise(
+    across(
+      c(Aircraft, Aircraft.Type, Aircraft.Mass,
+        Engine.Make, Engine.Model),
+      ~ n_distinct(.x, na.rm = TRUE)
+    )
+  )
+```
+
+```{r}
+eda |>
+  group_by(Aircraft) |>
+  summarise(
+    n = n(),
+    n_type = n_distinct(Aircraft.Type, na.rm = TRUE),
+    n_mass = n_distinct(Aircraft.Mass, na.rm = TRUE),
+    n_engine_make = n_distinct(Engine.Make, na.rm = TRUE),
+    n_engine_model = n_distinct(Engine.Model, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n))
+```
+
+```{r}
+eda |>
+  group_by(Aircraft.Type) |>
+  summarise(
+    n = n(),
+    n_aircraft = n_distinct(Aircraft, na.rm = TRUE),
+    n_mass = n_distinct(Aircraft.Mass, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_aircraft))
+```
+
+```{r}
+library(DescTools)
+
+vars <- c(
+  "Aircraft",
+  "Aircraft.Type",
+  "Aircraft.Mass",
+  "Engine.Make",
+  "Engine.Model",
+  "Engine.Type", 
+  "Airport", 
+  "State"
+)
+
+combn(vars, 2, simplify = FALSE) |>
+  lapply(function(pair) {
+
+    dat <- eda |>
+      select(all_of(pair)) |>
+      drop_na() 
+
+    tibble(
+      var1 = pair[1],
+      var2 = pair[2],
+      cramers_v = CramerV(
+        table(dat[[pair[1]]], dat[[pair[2]]]),
+        bias.correct = TRUE
+      )
+    )
+  }) |>
+  bind_rows() |>
+  arrange(desc(cramers_v))
+```
+
+Aircraft has really high cardinality (373 categories), and is not very interpretable.. let's exclude it for now
+
+```{r}
+eda |>
+  filter(!is.na(Engine.Model), !is.na(Engine.Make)) |>
+  group_by(Engine.Model) |>
+  summarise(
+    n = n(),
+    n_makes = n_distinct(Engine.Make),
+    makes = paste(sort(unique(Engine.Make)), collapse = ", "),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_makes), desc(n))
+```
+
+```{r}
+eda |>
+  count(Engine.Make, sort = TRUE) |>
+  mutate(
+    pct = n / sum(n) * 100,
+    cumulative_pct = cumsum(pct)
+  )
+```
+
+```{r}
+airport_summary <- eda %>%
+  group_by(Airport) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 20) %>%
+  arrange(desc(Damage_Rate))
+
+airport_summary
+```
+
+```{r}
+engine_make <- eda %>%
+  group_by(Engine.Make) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 20) %>%
+  arrange(desc(Damage_Rate))
+
+engine_make
+```
+
+```{r}
+engine_model <- eda %>%
+  group_by(Engine.Model) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 20) %>%
+  arrange(desc(Damage_Rate))
+
+engine_model
+```
+
+```{r}
+freq <- table(eda$Airport)
+
+summary(as.numeric(freq))
+```
+
+```{r}
+freq <- table(eda$Engine.Make)
+
+summary(as.numeric(freq))
+```
+
+```{r}
+freq <- table(eda$Engine.Model)
+
+summary(as.numeric(freq))
+```
+
+region filtering
+
+```{r}
+
+# --- 0. Bring State / FAA.Region / Airport.ID into eda -----------------
+
+if (!"State" %in% names(eda)) {
+  eda$State <- df$State
+}
+if (!"FAA.Region" %in% names(eda)) {
+  eda$FAA.Region <- df$FAA.Region
+}
+if (!"Airport.ID" %in% names(eda)) {
+  eda$Airport.ID <- df$Airport.ID
+}
+
+eda <- eda |>
+  mutate(
+    State = str_to_upper(str_trim(State)),
+    FAA.Region = str_to_upper(str_trim(FAA.Region)),
+    Airport.ID = str_to_upper(str_trim(Airport.ID))
+  )
+
+# --- 1. One state per airport ------------------------------------------
+airport_state <- eda |>
+  filter(Airport.ID != "ZZZZ", !is.na(State)) |>
+  count(Airport.ID, State) |>
+  group_by(Airport.ID) |>
+  slice_max(n, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  select(Airport.ID, State_fixed = State)
+
+# --- 2. Lookup tables --------------------------------------------------
+us_lookup <- tibble(
+  State_fixed = c(state.abb, "DC"),
+  Census_region = c(as.character(state.region), "South") |>
+    recode("North Central" = "Midwest"),
+  Census_division = c(as.character(state.division), "South Atlantic")
+)
+
+canada <- c("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU",
+            "ON", "PE", "QC", "SK", "YT")
+
+territories <- c("PR", "VI", "PI", "GU", "AS", "MP")
+
+# --- 3. Build the groupings --------------------------------------------
+eda <- eda |>
+  left_join(airport_state, by = "Airport.ID") |>
+  mutate(State_fixed = coalesce(State_fixed, State)) |>
+  left_join(us_lookup, by = "State_fixed") |>
+  mutate(
+    Location_type = case_when(
+      Airport.ID == "ZZZZ" ~ "Unknown airport",
+      State_fixed %in% canada ~ "Canada",
+      State_fixed %in% territories ~ "US territory / islands",
+      !is.na(Census_region) ~ "US state",
+      TRUE ~ "Foreign"
+    ),
+    Region_grp = if_else(
+      Location_type == "US state",
+      Census_region,
+      Location_type
+    ),
+    Division_grp = if_else(
+      Location_type == "US state",
+      Census_division,
+      Location_type
+    )
+  )
+
+# (c) State, with small states lumped
+min_state_n <- 500
+
+big_states <- eda |>
+  filter(Location_type == "US state") |>
+  count(State_fixed) |>
+  filter(n >= min_state_n) |>
+  pull(State_fixed)
+
+eda <- eda |>
+  mutate(
+    State_grp = case_when(
+      Location_type == "US state" & State_fixed %in% big_states ~ State_fixed,
+      Location_type == "US state" ~ "Other US state",
+      TRUE ~ Location_type
+    )
+  )
+
+# (d) Airport, keeping airports with more than min_airport_n strikes
+min_airport_n <- 20
+
+eda <- eda |>
+  add_count(Airport.ID, name = "airport_n") |>
+  mutate(
+    Airport_grp = if_else(
+      airport_n > min_airport_n | Airport.ID == "ZZZZ",
+      Airport.ID,
+      paste0("Other (", State_grp, ")")
+    )
+  )
+
+# --- 4. Check what you built -------------------------------------------
+cat(
+  "Levels: Region_grp =", n_distinct(eda$Region_grp),
+  "| Division_grp =", n_distinct(eda$Division_grp),
+  "| State_grp =", n_distinct(eda$State_grp),
+  "| Airport_grp =", n_distinct(eda$Airport_grp), "\n"
+)
+
+count(eda, Location_type, sort = TRUE)
+
+# Spot check: foreign / territory airports
+eda |>
+  filter(Location_type %in% c("Foreign", "US territory / islands")) |>
+  count(Location_type, Airport.ID, sort = TRUE) |>
+  head(10)
+
+```
+
+Airport, Engine.Type, Engine.Make, Engine.Model
+
+```{r}
+freq <- table(eda$Engine.Make) # need to filter this
+freq
+summary(as.numeric(freq))
+```
+
+```{r}
+freq <- table(eda$Engine.Model) # this too
+freq
+summary(as.numeric(freq))
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(scales)
+
+# --- 0. Set up Eda ---------------------------------------------------------------------------------
+Eda <- eda    # your filtered data frame (lowercase `eda` in your starter code); change if yours differs
+
+# State / FAA.Region / Airport.ID survive your exclude_cols step, so they are normally already in Eda.
+# If any are missing, join them back from df by Record.ID (safe even after drop_na()/filter() removed rows).
+need <- setdiff(c("State", "FAA.Region", "Airport.ID"), names(Eda))
+if (length(need) > 0) {
+  Eda <- Eda |> left_join(select(df, Record.ID, all_of(need)), by = "Record.ID")
+}
+
+# Re-running this script: drop columns it creates so the joins below don't make .x/.y duplicates
+Eda <- Eda |> select(-any_of(c("State_fixed", "Census_region", "Census_division", "Location_type",
+                               "Region_grp", "Division_grp", "State_grp", "airport_n", "Airport_grp")))
+
+# read.csv() without na.strings leaves blank text as "" (not NA), so convert blanks to NA here
+Eda <- Eda |>
+  mutate(across(c(State, FAA.Region, Airport.ID), ~ na_if(toupper(trimws(.x)), "")))
+
+# Two placeholder IDs mean "airport unknown": ZZZZ (18,570 rows, name "UNKNOWN") and UNKN (289 rows, blank name)
+unknown_ids <- c("ZZZZ", "UNKN")
+
+# --- 1. One state per airport --------------------------------------------------------------
+# Almost every airport has a single State; one has two. Use each airport's most common State,
+# which also fills a State that is blank on some rows of an otherwise-known airport.
+airport_state <- Eda |>
+  filter(!Airport.ID %in% unknown_ids, !is.na(State)) |>
+  count(Airport.ID, State, name = "k") |>
+  group_by(Airport.ID) |>
+  slice_max(k, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  select(Airport.ID, State_fixed = State)
+
+# --- 2. Lookup tables (built into R: no hand-typing) -----------------------------------------
+# state.region labels the Midwest "North Central"; rename it. DC is added by hand.
+us_lookup <- tibble(
+  State_fixed     = c(state.abb, "DC"),
+  Census_region   = c(as.character(state.region), "South") |> recode("North Central" = "Midwest"),
+  Census_division = c(as.character(state.division), "South Atlantic")
+)
+canada      <- c("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT")
+territories <- c("PR", "VI", "PI", "GU", "AS", "MP")   # PI = Pacific Islands (Guam, Saipan, Pago Pago, Rota)
+
+# --- 3. Build the groupings ------------------------------------------------------------------
+Eda <- Eda |>
+  left_join(airport_state, by = "Airport.ID") |>
+  mutate(State_fixed = coalesce(State_fixed, State)) |>        # unknown airports keep their own State if any
+  left_join(us_lookup, by = "State_fixed") |>
+  mutate(
+    # What kind of location is it?
+    Location_type = case_when(
+      Airport.ID %in% unknown_ids      ~ "Unknown airport",
+      State_fixed %in% canada          ~ "Canada",
+      State_fixed %in% territories     ~ "US territory / islands",
+      !is.na(Census_region)            ~ "US state",
+      TRUE                             ~ "Foreign"           # known airport, no US state (e.g. Paris, Panama)
+    ),
+    # (a) 4 Census regions + non-US categories
+    Region_grp = if_else(Location_type == "US state", Census_region, Location_type),
+    # (b) 9 Census divisions + non-US categories
+    Division_grp = if_else(Location_type == "US state", Census_division, Location_type)
+  )
+
+# (c) State, with small states lumped (min_state_n strikes) and non-US categories kept separate
+min_state_n <- 200   # on your filtered data (~55k rows) 44 states have >= 200 strikes; 31 have >= 500
+big_states <- Eda |> filter(Location_type == "US state") |> count(State_fixed) |>
+  filter(n >= min_state_n) |> pull(State_fixed)
+
+Eda <- Eda |>
+  mutate(State_grp = case_when(
+    Location_type == "US state" & State_fixed %in% big_states ~ State_fixed,
+    Location_type == "US state"                               ~ "Other US state",
+    TRUE                                                      ~ Location_type))
+
+# (d) Airport, keeping airports with more than min_airport_n strikes. Rarer airports are NOT
+#     thrown into one "Other" bucket: they take their State_grp label, so geography survives.
+min_airport_n <- 20
+Eda <- Eda |>
+  add_count(Airport.ID, name = "airport_n") |>
+  mutate(Airport_grp = if_else(airport_n > min_airport_n | Airport.ID %in% unknown_ids,
+                               Airport.ID,
+                               paste0("Other (", State_grp, ")")))
+
+# --- 4. Check what you built -------------------------------------------------------------------
+cat("Levels: Region_grp =", n_distinct(Eda$Region_grp),
+    "| Division_grp =", n_distinct(Eda$Division_grp),
+    "| State_grp =", n_distinct(Eda$State_grp),
+    "| Airport_grp =", n_distinct(Eda$Airport_grp), "\n")
+count(Eda, Location_type, sort = TRUE)
+
+# Spot check: airports in the Foreign / territory groups
+Eda |> filter(Location_type %in% c("Foreign", "US territory / islands")) |>
+  count(Location_type, Airport.ID, sort = TRUE) |> head(10)
+```
+
+```{r}
+state_counts <- Eda |>
+  filter(Location_type == "US state") |>
+  count(State_fixed, name = "strikes", sort = TRUE) |>
+  mutate(share = strikes / sum(strikes),
+         cum_share = cumsum(share))
+print(state_counts, n = Inf)
+```
+
+```{r}
+Eda
+```
+
+```{r}
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(scales)
+
+# --- 0. Set up eda ------------------------------------------------------------------------------
+
+# State / FAA.Region / Airport.ID should normally already be in eda.
+# If any are missing, join them back from df by Record.ID.
+need <- setdiff(c("State", "FAA.Region", "Airport.ID"), names(eda))
+
+if (length(need) > 0) {
+  eda <- eda |> 
+    left_join(select(df, Record.ID, all_of(need)), by = "Record.ID")
+}
+
+# Re-running this script: drop columns it creates to avoid .x/.y duplicates
+eda <- eda |> 
+  select(-any_of(c("State_fixed", "Census_region", "Census_division", 
+                   "Location_type", "Region_grp", "Division_grp", 
+                   "State_grp", "airport_n", "Airport_grp")))
+
+# Convert blank text to NA
+eda <- eda |>
+  mutate(across(c(State, FAA.Region, Airport.ID), 
+                ~ na_if(toupper(trimws(.x)), "")))
+
+# Two placeholder IDs mean "airport unknown"
+unknown_ids <- c("ZZZZ", "UNKN")
+
+# --- 1. One state per airport -------------------------------------------------------------------
+
+airport_state <- eda |>
+  filter(!Airport.ID %in% unknown_ids, !is.na(State)) |>
+  count(Airport.ID, State, name = "k") |>
+  group_by(Airport.ID) |>
+  slice_max(k, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  select(Airport.ID, State_fixed = State)
+
+# --- 2. Lookup tables ---------------------------------------------------------------------------
+
+us_lookup <- tibble(
+  State_fixed     = c(state.abb, "DC"),
+  Census_region   = c(as.character(state.region), "South") |> 
+    recode("North Central" = "Midwest"),
+  Census_division = c(as.character(state.division), "South Atlantic")
+)
+
+canada <- c("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", 
+            "ON", "PE", "QC", "SK", "YT")
+
+territories <- c("PR", "VI", "PI", "GU", "AS", "MP")
+
+# --- 3. Build geographic groupings ---------------------------------------------------------------
+
+eda <- eda |>
+  left_join(airport_state, by = "Airport.ID") |>
+  mutate(State_fixed = coalesce(State_fixed, State)) |>
+  left_join(us_lookup, by = "State_fixed") |>
+  mutate(
+    Location_type = case_when(
+      Airport.ID %in% unknown_ids  ~ "Unknown airport",
+      State_fixed %in% canada      ~ "Canada",
+      State_fixed %in% territories ~ "US territory / islands",
+      !is.na(Census_region)        ~ "US state",
+      TRUE                         ~ "Foreign"
+    ),
+    
+    Region_grp = if_else(
+      Location_type == "US state", 
+      Census_region, 
+      Location_type
+    ),
+    
+    Division_grp = if_else(
+      Location_type == "US state", 
+      Census_division, 
+      Location_type
+    )
+  )
+
+# --- 4. State groupings -------------------------------------------------------------------------
+
+min_state_n <- 200
+
+big_states <- eda |>
+  filter(Location_type == "US state") |>
+  count(State_fixed) |>
+  filter(n >= min_state_n) |>
+  pull(State_fixed)
+
+eda <- eda |>
+  mutate(State_grp = case_when(
+    Location_type == "US state" & State_fixed %in% big_states ~ State_fixed,
+    Location_type == "US state" ~ "Other US state",
+    TRUE ~ Location_type
+  ))
+
+# --- 5. Airport groupings -----------------------------------------------------------------------
+
+min_airport_n <- 20
+
+eda <- eda |>
+  add_count(Airport.ID, name = "airport_n") |>
+  mutate(
+    Airport_grp = if_else(
+      airport_n > min_airport_n | Airport.ID %in% unknown_ids,
+      Airport.ID,
+      paste0("Other (", State_grp, ")")
+    )
+  )
+
+# --- 6. Check geographic groupings ---------------------------------------------------------------
+
+cat(
+  "Levels: Region_grp =", n_distinct(eda$Region_grp),
+  "| Division_grp =", n_distinct(eda$Division_grp),
+  "| State_grp =", n_distinct(eda$State_grp),
+  "| Airport_grp =", n_distinct(eda$Airport_grp), "\n"
+)
+
+count(eda, Location_type, sort = TRUE)
+
+# Spot check foreign / territory groups
+eda |>
+  filter(Location_type %in% c("Foreign", "US territory / islands")) |>
+  count(Location_type, Airport.ID, sort = TRUE) |>
+  head(10)
+
+# --- 7. Keep only final columns ------------------------------------------------------------------
+
+eda
+
+```
+
+```{r}
+eda
+```

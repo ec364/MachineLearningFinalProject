@@ -115,6 +115,27 @@ aircraft_summary <- df %>%
 
 aircraft_summary
 ```
+```{r}
+freq <- table(df$Aircraft)
+
+summary(as.numeric(freq))
+```
+
+
+```{r}
+aircraft_summary <- df %>%
+  group_by(Airport) %>%
+  summarise(
+    n = n(),
+    Damage_Rate = mean(Damage == 1, na.rm = TRUE)
+  ) %>%
+  filter(n >= 20) %>%
+  arrange(desc(Damage_Rate))
+
+aircraft_summary
+```
+
+
 
 ```{r}
 freq <- table(df$Aircraft.Make)
@@ -159,7 +180,7 @@ df %>%
     n = n(),
     Damage_Rate = mean(Damage == 1, na.rm = TRUE)
   ) %>%
-  filter(n >= 10) %>%
+  #filter(n >= 10) %>%
   arrange(desc(Damage_Rate))
 ```
 ```{r}
@@ -301,16 +322,15 @@ df |>
   filter(Engine.Make == 1)
 ```
 
-
-no lookup - don't include these? aircraft.make, aircraft.model, engine.make, engine.model
+Engine.Make and Engine.Model can be mapped to corresponding translations on the FAA workbook. But not Aircraft Make or Model
 
 Remaining viable variables:
 1. "Aircraft" 
 2. "Aircraft.Mass"
-3. "Aircraft.Type" (we're also not told what this is at all) 
+3. "Aircraft.Type" (we're also not told what this is at all - B helicopters vs. A airplanes?) 
 4. "Airport" 
 5. "Distance" 
-6. "Engine.Type" (don't know what this stands for at all)
+6. "Engine.Type" (from FAA workbook)
 
 ```{r}
 plot_by_damage <- function(d, var, top_n = 10, title = var) {
@@ -337,5 +357,155 @@ plot_by_damage(eda, "Aircraft.Mass", title = "Aircraft.Mass: damaging vs non-dam
 plot_by_damage(eda, "Aircraft", title = "Aircraft: damaging vs non-damaging strikes")
 plot_by_damage(eda, "Airport", title = "Airport: damaging vs non-damaging strikes") 
 plot_by_damage(eda, "Distance", title = "Distance: damaging vs non-damaging strikes")
+```
+missingness
+```{r}
+library(tidyverse)
+
+# "Effectively missing" = real NA, or an empty string, or a placeholder you name (e.g. "UNKNOWN")
+miss_flags <- function(x, placeholders = NULL) {
+  is_na    <- is.na(x)
+  is_blank <- if (is.character(x)) !is_na & trimws(x) == "" else rep(FALSE, length(x))
+  is_ph    <- !is_na & !is_blank & as.character(x) %in% placeholders
+  list(na = is_na, blank = is_blank, placeholder = is_ph, any = is_na | is_blank | is_ph)
+}
+
+# data         : data frame
+# vars         : columns to check (default: all)
+# outcome      : optional 0/1 column (e.g. "Damage"); adds its rate when a variable is missing vs observed
+# placeholders : named list, e.g. list(Aircraft = "UNKNOWN", Airport.ID = "ZZZZ")
+missingness_summary <- function(data, vars = names(data), outcome = NULL, placeholders = list()) {
+  stopifnot(all(vars %in% names(data)))
+  res <- map_dfr(vars, function(v) {
+    x <- data[[v]]
+    f <- miss_flags(x, placeholders[[v]])
+    tibble(variable      = v,
+           class         = class(x)[1],
+           n_levels      = n_distinct(x[!f$any]),
+           n_na          = sum(f$na),
+           n_blank       = sum(f$blank),
+           n_placeholder = sum(f$placeholder),
+           n_missing     = sum(f$any),
+           pct_missing   = mean(f$any),
+           outcome_rate_if_missing  = if (is.null(outcome)) NA_real_ else mean(data[[outcome]][f$any]),
+           outcome_rate_if_observed = if (is.null(outcome)) NA_real_ else mean(data[[outcome]][!f$any]))
+  })
+  if (is.null(outcome)) res <- select(res, -starts_with("outcome_"))
+  arrange(res, desc(pct_missing))
+}
+
+# Which combinations of missing variables occur most often? (1 = missing)
+missing_patterns <- function(data, vars, placeholders = list(), top = 10) {
+  flags <- map(set_names(vars), function(v) as.integer(miss_flags(data[[v]], placeholders[[v]])$any))
+  as_tibble(flags) |>
+    count(across(everything()), name = "n") |>
+    mutate(pct = n / sum(n)) |>
+    arrange(desc(n)) |>
+    head(top)
+}
+
+plot_missing <- function(summary_tbl) {
+  ggplot(summary_tbl, aes(pct_missing, fct_reorder(variable, pct_missing))) +
+    geom_col(fill = "#2e86c1") +
+    geom_text(aes(label = scales::percent(pct_missing, accuracy = 0.1)), hjust = -0.1, size = 3.5) +
+    scale_x_continuous(labels = scales::percent, expand = expansion(mult = c(0, 0.15))) +
+    labs(x = "% missing (NA, blank, or placeholder)", y = NULL, title = "Missingness by variable") +
+    theme_minimal()
+}
+
+# =====================================================================
+# CALL IT (assumes `df` already has Damage; see damage_eda.Rmd / damage_cleaning.R)
+# =====================================================================
+# df <- read.csv("database.csv", na.strings = c("", "NA"))   # then build Damage as before
+
+vars <- c("Aircraft", "Aircraft.Make", "Aircraft.Mass", "Aircraft.Model", "Aircraft.Type",
+          "Airport", "Airport.ID", "Distance", "Engine.Make", "Engine.Model", "Engine.Type")
+
+placeholders <- list(Aircraft   = "UNKNOWN",   # no aircraft info at all
+                     Airport    = "UNKNOWN",
+                     Airport.ID = "ZZZZ")
+
+miss_tbl <- missingness_summary(df, vars, outcome = "Damage", placeholders = placeholders)
+print(miss_tbl, width = Inf)
+
+plot_missing(miss_tbl)
+
+missing_patterns(df, vars, placeholders)
+```
+
+## Clean Data
+
+
+Engine.Make and Engine.Model can be mapped to corresponding translations on the FAA workbook. But not Aircraft Make or Model
+
+Remaining viable variables:
+1. "Aircraft" 
+2. "Aircraft.Mass"
+3. "Aircraft.Type" (we're also not told what this is at all - B helicopters vs. A airplanes?) 
+4. "Airport" 
+5. "Distance" 
+6. "Engine.Type" (from FAA workbook)
+7. "Engine.Make"
+8. "Engine.Model" 
+
+ [1] "Aircraft"         "Aircraft.Make" (exclude)    "Aircraft.Mass"    "Aircraft.Model" (exclude)  "Aircraft.Type"    "Airport"          "Airport.ID" (exclude)      "Damage"          
+ [9] "Distance"         "Engine.Make"      "Engine.Model"     "Engine.Type" 
+
+```{r}
+# first step - drop the NA values
+library(tidyr)
+
+eda <- eda |>
+  select(-Aircraft.Make, -Aircraft.Model, -Airport.ID) |> # drop variables that have outputs we don't know the meaning of/airport ID (dupe of Airport) 
+  drop_na(
+    Aircraft,
+    Aircraft.Mass,
+    Aircraft.Type,
+    Airport,
+    Distance,
+    Engine.Type,
+    Engine.Make,
+    Engine.Model
+  ) |>
+  filter(
+    if_all(
+      c(Aircraft, Aircraft.Type, Airport, Engine.Type,
+        Engine.Make, Engine.Model),
+      ~ trimws(.) != "" # get rid of empty entries 
+    ),
+    Engine.Type != "X" # get rid of engine type "Other"
+  )
+```
+
+quick check for how much data we have left - don't include in data pipeline
+```{r}
+vars <- c(
+  "Aircraft", "Aircraft.Mass", "Aircraft.Type", "Airport",
+  "Distance", "Engine.Type", "Engine.Make", "Engine.Model"
+)
+library(tidyr)
+
+eda |>
+  count(Damage) |>
+  mutate(
+    proportion = n / sum(n),
+    percentage = proportion * 100
+  )
+```
+
+flight phase and distance correlations?
+```{r}
+eda |>
+  filter(!is.na(Distance), !is.na(Flight.Phase)) |>
+  ggplot(aes(x = Flight.Phase, y = Distance)) +
+  geom_boxplot(outlier.alpha = 0.2) +
+  scale_y_log10() +
+  coord_flip() +
+  labs(
+    title = "Distance Distribution by Flight Phase",
+    x = "Flight Phase",
+    y = "Distance (log scale)"
+  ) +
+  theme_minimal()
 ```
 
