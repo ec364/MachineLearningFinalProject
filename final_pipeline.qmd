@@ -643,8 +643,8 @@ diag(pred) <- 0
 # Start small
 imp <- mice(
   imputation_data,
-  m = 5, # change to 3 if error
-  maxit = 5, # change to 2 if error
+  m = 3, # change to 3 if error
+  maxit = 2, # change to 2 if error
   method = methods,
   predictorMatrix = pred,
   seed = 123,
