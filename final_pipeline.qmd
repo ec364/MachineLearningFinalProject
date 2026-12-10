@@ -473,3 +473,294 @@ clean_data <- clean_data |>
 ```
 
 ## Operator Classification
+
+```{r}
+# =====================================================================
+# Group Operator into fewer categories (data frame: clean_data, column: operator)
+# Two levels are created:
+#   operator_detail : 12 labels (legacy / low-cost / regional / foreign airlines, cargo, ...)
+#   operator_group  :  7 labels (the coarse version you'd normally model with)
+# Only needs dplyr, ggplot2 and scales (no stringr/forcats).
+# Not executed in R by me - the rules were tested in Python against database.csv; tell me about any R errors.
+# =====================================================================
+library(dplyr)
+library(ggplot2)
+library(scales)
+
+# ---------------------------------------------------------------------
+# 1. Rules, applied TOP TO BOTTOM: the first row whose pattern matches wins.
+#    Order matters on purpose, e.g. "AMERICAN EAGLE" must hit Regional before Legacy can claim
+#    "AMERICAN", and "FEDEX EXPRESS" must hit Cargo before "EXPRESS" makes it Regional.
+#    Patterns are regular expressions matched against the UPPER-CASED operator name.
+# ---------------------------------------------------------------------
+rules <- tribble(
+  ~category, ~pattern,
+  "Unknown", "^UNKNOWN$",
+  "Airline (unspecified)", "^UNKNOWN COMMERCIAL$",
+  "Military", "^MILITARY$",
+  "Government", "^GOVERNMENT$|COAST GUARD|CUSTOMS AND BORDER|^FAA$|DEPT OF JUSTICE|QATAR AMIRI",
+  "Cargo / freight", "FEDEX|^UPS\\b|^ABX\\b|ASTAR|ATLAS AIR|POLAR AIR|EMERY|\\bDHL\\b|AIRNET|AMERIFLIGHT|CARGO|FREIGHT|COURIER|EVERGREEN|AIR TRANSPORT INTL|^SOUTHERN AIR( TRANSPORT)?$|KITTY HAWK|^KALITTA AIR$|BANKAIR|ZANTOP|\\bTNT\\b|AEROLOGIC|AMERIJET|QUEST DIAGNOSTICS|EXPRESS ONE|FLIGHT EXPRESS|EXPRESS NET|CONTRACT AIR|CUSTOM AIR TRANSPORT|USA JET|MARTINAIRE|ALPINE AIR|TRADEWINDS",
+  "Specialty (helicopter / medical / training / tours)", "HELICOPTER|^PHI INC$|AIR LOGISTICS|MEDJET|MEDICAL|TRAINING|ACADEMY|BOEING COMMERCIAL|RESEARCH|AIR TOUR|^SCENIC AIRLINES|GRAND CANYON AIRLINES|CATALINA FLYING|^ERA\\b",
+  "Regional airline", "SKYWEST|AMERICAN EAGLE|^MESA AIRLINES|^MESABA|EXPRESSJET|^PINNACLE|HORIZON AIR|AIR WISCONSIN|COMAIR|ATLANTIC SOUTHEAST|REPUBLIC AIRLINES|^PSA AIRLINES|ENVOY AIR|PIEDMONT AIRLINES|ATLANTIC COAST|CHAUTAUQUA|GREAT LAKES AIRLINES|^SHUTTLE AMERICA|COMMUTAIR|ENDEAVOR AIR|TRANS STATES|CAPE AIR|^ISLAND AIR$|COMPASS AIRLINES|GOJET|ALLEGHENY AIRLINES|COLGAN|WESTAIR|AIR MIDWEST|SILVER AIRWAYS|CCAIR|SKYWAY AIRLINES|HENSON|FREEDOM AIRLINES|PENAIR|GULFSTREAM INTL AIRLINES|MIDWAY AIRLINES|GMJ AIR SHUTTLE|CENTRAL AIR SOUTHWEST|WINGS WEST|FLAGSHIP|PRECISION AIRLINE|COMMUTER|EAGLE|EXPRESS|CONNECTION|^CORPORATE AIRLINES|^EXECUTIVE AIRLINES|SIMMONS|METROFLIGHT|KEY LIME|MOKULELE|^ISLAND AIRLINES|FRONTIER FLYING|BIGSKY|LYNX AVIATION|^TRANS AIR$|CHANTILLY AIR|UNION FLIGHTS|^ACTION AIRLINES|CROWN AIRWAYS|NANTUCKET|BOSTON-MAINE|ERIE AIRWAYS|EASTWIND|HARBOR AIRLINES|AIRPAC|BAR HARBOR|^PACIFIC WINGS|BERING AIR|REEVE ALEUTIAN|KENMORE|AIR SUNSHINE|CAPE CITY|CHEROKEE|NORTH COAST AIR|SWIFT AIR|SOUTH CENTRAL|PACE AIRLINES|AIRNOW|AIR SOUTH|GP EXPRESS|SEABORNE|BUFFALO AIRWAYS|MORRIS AIR|SUNWEST AIRLINES|NEW ENGLAND AIRLINES|NATIONAL AIRLINES|AIR VEGAS|DIRECT AIR|AIR TAHOMA|HERITAGE FLIGHT|WESTATES|VOYAGEUR|SKYWARD|VISION AIRLINES|RELIANT AIRLINES|ARROW AIRWAYS|FALCON AIR|STATESWEST|RAVN",
+  "Low-cost airline", "^SOUTHWEST AIRLINES$|^JETBLUE|^FRONTIER AIRLINES$|^AIRTRAN|^SPIRIT AIRLINES$|^ALLEGIANT|^VIRGIN AMERICA$|SUN COUNTRY|^ATA AIRLINES$|^RENO AIR$|^VANGUARD AIRLINES$|^VALUJET|^PRO AIR$|INDEPENDENCE AIR|^SKYBUS|^KIWI|^WESTERN PACIFIC$|^USA 3000$|^BREEZE$|^SOUTHEAST AIRLINES$",
+  "Legacy airline", "^AMERICAN AIRLINES$|^UNITED AIRLINES$|^DELTA AIR LINES$|US AIRWAYS|^USAIR|^NORTHWEST AIRLINES$|^CONTINENTAL AIRLINES$|^CONTINENTAL MICRONESIA$|^TRANS WORLD AIRLINES$|^AMERICA WEST|^ALASKA AIRLINES$|^HAWAIIAN AIR$|^ALOHA AIRLINES$|^PAN AM$|^EASTERN AIRLINE$|^TRANS CONTINENTAL|^MIDWEST AIRLINES$",
+  "Foreign airline", "AIR CANADA|JAPAN AIRLINES|ALL NIPPON|BRITISH AIRWAYS|LUFTHANSA|VIRGIN ATLANTIC|CATHAY|JAZZ AVIATION|AIR GEORGIAN|WESTJET|AER LINGUS|AIR FRANCE|KOREAN AIR|QANTAS|AIR JAMAICA|EL AL|CANADIAN|KLM|CHINA AIRLINES|EMIRATES|AVIANCA|EVA AIR|COPA|CANADA 3000|TACA|AEROMEXICO|THOMSONFLY|PORTER AIRLINES|SINGAPORE|ALITALIA|SCANDANAVIAN|MEXICANA|\\bTAM\\b|AIR CHINA|ASIANA|QATAR|SKYSERVICE|BWIA|NEW ZEALAND|ICELANDAIR|SOUTH AFRICAN|TRANSAT|AIR INDIA|ETIHAD|TURKISH|\\bLAN\\b|LANCHILE|INTERJET|VOLARIS|SAUDI|AUSTRIAN|MAROC|CHINA SOUTHERN|CHINA EASTERN|SWISS|AEROLITORAL|TAHITI|NORWEGIAN|OLYMPIC|THAI AIRWAYS|VARIG|AEROFLOT|FINNAIR|AIR BERLIN|EGYPT AIR|ROYAL JORDANIAN|\\bTAP AIR|LOT POLISH|MALEV|XIAMEN|JEJU|ARGENTINAS|CAYMAN|AIR 2000|BRITANNIA|THOMAS COOK|CALEDONIAN|CANJET|JETAIRFLY|EDELWEISS|SUNWING|XL AIRWAYS|ANSETT|LAKER|WINAIR|BAHAMASAIR|AFRIQUE|AIR LIBERTE|LACSA|COSTA RICA|AIR ATLANTIC|AIR ONTARIO|AIR BC|HAITI|JALWAYS|AIR JAPAN|\\bJMC\\b|MYTRAVEL|ABSA|AERONAVES|AVIACSA|MERIDIANA|PHILIPPINES|AIR TORONTO|TRANS-PROVENCIAL|JETSTAR|PERIMETER AIRLINES|SALMON AIR|ROYAL AMERICAN|NETJETS EUROPE|AIRTOURS|ULTRAAIR|ULTRAIR|BALAIR|PHOENIX AIR$|AIR PACIFIC|AIR NEVADA|AEROLINEAS|AIR TRANSAT|MAJESTIC AIRLINE|SKY REGIONAL|OPENSKIES|TRANSMERIDIAN|MONARCH AIRLINES|^MARTINAIR$",
+  "Business / private / charter", "^BUSINESS$|PRIVATELY OWNED|NETJETS|FLIGHT OPTIONS|FLEXJET|XOJET|EXECUTIVE JET|EXECUTIVE AIR|EXECAIRE|JETSUITE|CHARTER|PRIVATE JETS|PRIVT JET|BUSINESS JET|BUSINESS JETS|CORPORATE|CITATIONAIR|AVANTAIR|MILLION AIR|CLAY LACY|EAST COAST JETS|HOP-A-JET|AIR CHOICE ONE|ENTERGY|FORD MOTOR|ATLANTIC RICHFIELD|AVIATION|JET AVIATION|JET CENTRE|JETCORP|FLIGHT INTL|FLIGHT INTERNATIONAL|AERO TAXI|AIR TAXI|FLIGHTWORKS|FLIGHTSTAR|FLIGHTCRAFT|FLIGHT LINE|FLIGHT SERVICES?|SAT-AIR|JET AIR|HAGELAND|BUTLER|MAC DAN|RYNES|DUNCAN|SPIRIT AVIATION|RAYTHEON|FLIGHTEXEC|MIDAMERICAJET|AMERICAN JET|ROYAL JET|SUN JET"
+)
+
+classify_operator <- function(x, rules, default = "Other airline / unclassified") {
+  x   <- toupper(trimws(x))
+  out <- rep(NA_character_, length(x))
+  out[is.na(x)] <- "Unknown"
+  for (i in seq_len(nrow(rules))) {
+    hit <- is.na(out) & grepl(rules$pattern[i], x, perl = TRUE)
+    out[hit] <- rules$category[i]
+  }
+  out[is.na(out)] <- default
+  out
+}
+
+# ---------------------------------------------------------------------
+# 2. Detail -> coarse group
+#    Military and Government are kept apart on purpose: their damage rates differ about 3x
+#    (about 7% vs 21%). To merge them, set both to "Government / military".
+# ---------------------------------------------------------------------
+group_map <- c(
+  "Legacy airline"                                      = "Passenger airline",
+  "Low-cost airline"                                    = "Passenger airline",
+  "Regional airline"                                    = "Passenger airline",
+  "Foreign airline"                                     = "Passenger airline",
+  "Cargo / freight"                                     = "Cargo / freight",
+  "Business / private / charter"                        = "Business / private / charter",
+  "Military"                                            = "Military",
+  "Government"                                          = "Government",
+  "Specialty (helicopter / medical / training / tours)" = "Other / specialty",
+  "Other airline / unclassified"                        = "Other / specialty",
+  "Airline (unspecified)"                               = "Unknown",
+  "Unknown"                                             = "Unknown"
+)
+
+# Optional: fix individual operators by hand (exact upper-case name -> detail label), e.g.
+#   manual_overrides <- c("EMPIRE AIRLINES" = "Cargo / freight", "WIGGINS AIRWAYS" = "Cargo / freight")
+manual_overrides <- character()
+
+# ---------------------------------------------------------------------
+# 3. Build the lookup (one row per distinct operator name) and join it on
+# ---------------------------------------------------------------------
+operator_map <- tibble(operator = unique(clean_data$operator)) |>
+  mutate(operator_detail = classify_operator(operator, rules))
+
+key <- toupper(trimws(operator_map$operator))
+hit <- key %in% names(manual_overrides)
+operator_map$operator_detail[hit] <- unname(manual_overrides[key[hit]])
+
+operator_map$operator_group <- unname(group_map[operator_map$operator_detail])
+stopifnot(!anyNA(operator_map$operator_group))     # every detail label must appear in group_map
+
+clean_data <- clean_data |>
+  select(-any_of(c("operator_detail", "operator_group"))) |>    # safe to re-run
+  left_join(operator_map, by = "operator") |>
+  mutate(operator_detail = factor(operator_detail, levels = names(sort(table(operator_detail), decreasing = TRUE))),
+         operator_group  = factor(operator_group,  levels = names(sort(table(operator_group),  decreasing = TRUE))))
+
+# ---------------------------------------------------------------------
+# 4. Check the result
+# ---------------------------------------------------------------------
+clean_data |> count(operator_group,  sort = TRUE) |> mutate(pct = percent(n / sum(n), accuracy = 0.1))
+clean_data |> count(operator_detail, sort = TRUE) |> mutate(pct = percent(n / sum(n), accuracy = 0.1))
+
+# Which operator names did each label capture? (top 8 per label; scan for anything misplaced)
+clean_data |>
+  count(operator_detail, operator, name = "k") |>
+  group_by(operator_detail) |>
+  slice_max(k, n = 8, with_ties = FALSE) |>
+  arrange(operator_detail, desc(k)) |>
+  print(n = Inf)
+
+# Names the rules could not place (small; review these, then add a rule or a manual override)
+clean_data |>
+  filter(operator_detail == "Other airline / unclassified") |>
+  count(operator, sort = TRUE) |>
+  print(n = 40)
+
+# Save the full name -> label lookup so you can review or edit it in a spreadsheet
+write.csv(operator_map, "operator_map.csv", row.names = FALSE)
+
+# ---------------------------------------------------------------------
+# 5. Does grouping keep the damage signal? (needs the Damage column)
+# ---------------------------------------------------------------------
+wilson_lo <- function(k, n, z = 1.96) { p <- k / n; d <- 1 + z^2 / n
+  ((p + z^2 / (2 * n)) - z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / d }
+wilson_hi <- function(k, n, z = 1.96) { p <- k / n; d <- 1 + z^2 / n
+  ((p + z^2 / (2 * n)) + z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2))) / d }
+
+if ("damage" %in% names(clean_data)) {
+  plot_damage_by <- function(var) {
+    clean_data |>
+      group_by(level = .data[[var]]) |>
+      summarise(n = n(), k = sum(damage), .groups = "drop") |>
+      mutate(rate = k / n, lo = wilson_lo(k, n), hi = wilson_hi(k, n)) |>
+      ggplot(aes(rate, reorder(level, rate))) +
+      geom_pointrange(aes(xmin = lo, xmax = hi)) +
+      geom_text(aes(x = hi, label = paste0("n=", comma(n))), hjust = -0.15, size = 3) +
+      geom_vline(xintercept = mean(clean_data$damage), linetype = 2) +
+      scale_x_continuous(labels = percent, expand = expansion(mult = c(0.02, 0.15))) +
+      labs(x = "P(damage)", y = NULL, title = paste("Damage rate by", var),
+           subtitle = "Dashed line = overall rate; bars = 95% CI") +
+      theme_minimal()
+  }
+  plot_damage_by("operator_group")
+  plot_damage_by("operator_detail")
+}
+```
+
+## Quantifying Missingness
+
+```{r}
+continuous_vars <- c(
+  "incident_year",
+  "height",
+  "distance",
+  "speed"
+)
+
+clean_data |>
+  summarise(
+    across(
+      all_of(continuous_vars),
+      list(
+        Missing = ~ sum(is.na(.)),
+        Pct_Missing = ~ mean(is.na(.)) * 100
+      )
+    )
+  )
+```
+
+```{r}
+# incident year aint missing
+continuous_vars <- c(
+  "height",
+  "distance",
+  "speed"
+)
+
+
+```
+
+```{r}
+library(naniar)
+mcar_test(
+  clean_data |>
+    select(all_of(continuous_vars))
+)
+```
+
+```{r}
+clean_data |>
+  mutate(
+    across(
+      all_of(continuous_vars),
+      ~ as.integer(is.na(.)),
+      .names = "{.col}_missing"
+    )
+  ) |>
+  count(
+    height_missing,
+    distance_missing,
+    speed_missing
+  )
+```
+
+```{r}
+clean_data <- clean_data |>
+  mutate(
+    across(
+      all_of(continuous_vars),
+      ~ as.integer(is.na(.)),
+      .names = "{.col}_missing"
+    )
+  )
+```
+
+we reject the MCAR hypothesis, explore MNAR/MAR
+
+```{r}
+height_missing_model <- glm(
+  height_missing ~
+    damage +
+    flight_phase +
+    new_species_name +
+    engine_type_clean +
+    aircraft_type +
+    region_group +
+    incident_month,
+  data = clean_data,
+  family = binomial()
+)
+
+distance_missing_model <- glm(
+  distance_missing ~
+    damage +
+    flight_phase +
+    new_species_name +
+    engine_type_clean +
+    aircraft_type +
+    region_group +
+    incident_month,
+  data = clean_data,
+  family = binomial()
+)
+
+speed_missing_model <- glm(
+  speed_missing ~
+    damage +
+    flight_phase +
+    new_species_name +
+    engine_type_clean +
+    aircraft_type +
+    region_group +
+    incident_month,
+  data = clean_data,
+  family = binomial()
+)
+summary(height_missing_model)
+summary(distance_missing_model)
+summary(speed_missing_model)
+```
+
+```{r}
+clean_data |>
+  group_by(flight_phase) |>
+  summarise(
+    N = n(),
+    Height_Missing = round(mean(is.na(height)) * 100, 1),
+    Distance_Missing = round(mean(is.na(distance)) * 100, 1),
+    Speed_Missing = round(mean(is.na(speed)) * 100, 1),
+    .groups = "drop"
+  )
+```
+
+```{r}
+clean_data |>
+  group_by(damage) |>
+  summarise(
+    N = n(),
+    Height_Missing = round(mean(is.na(height)) * 100, 1),
+    Distance_Missing = round(mean(is.na(distance)) * 100, 1),
+    Speed_Missing = round(mean(is.na(speed)) * 100, 1)
+  )
+```
+
+```{r}
+clean_data |>
+  group_by(flight_phase) |>
+  summarise(
+    N_height = sum(!is.na(height)),
+    N_distance = sum(!is.na(distance)),
+    N_speed = sum(!is.na(speed)),
+    Height_Median = median(height, na.rm = TRUE),
+    Distance_Median = median(distance, na.rm = TRUE),
+    Speed_Median = median(speed, na.rm = TRUE),
+    .groups = "drop"
+  )
+```
