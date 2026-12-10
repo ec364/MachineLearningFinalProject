@@ -80,6 +80,265 @@ colnames(eda_df)
 ```
 
 ```{r}
+# Summary of unique values for every predictor
+category_check <- eda_df |>
+  select(-Damage) |>
+  summarise(
+    across(
+      everything(),
+      ~ n_distinct(.x, na.rm = FALSE)
+    )
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "n_unique"
+  ) |>
+  mutate(
+    status = case_when(
+      n_unique == 0 ~ "All missing",
+      n_unique == 1 ~ "Only 1 category/value",
+      n_unique > 1 ~ "Multiple categories/values"
+    )
+  ) |>
+  arrange(n_unique)
+
+print(category_check, n = Inf)
+```
+
+```{r}
+cleaned_df <- df |>
+  mutate(
+    New.Species.Name = case_match(
+      toupper(trimws(as.character(Species.Name))),
+      # Waterfowl
+      c(
+        "DUCKS, GEESE, SWANS",
+        "DUCK",
+        "GEESE",
+        "MALLARD",
+        "AMERICAN WIGEON",
+        "COMMON EIDER",
+        "BLUE-WINGED TEAL",
+        "GREEN-WINGED TEAL",
+        "AMERICAN BLACK DUCK",
+        "NORTHERN PINTAIL",
+        "GADWALL",
+        "COMMON GOLDENEYE",
+        "RING-NECKED DUCK",
+        "CANVASBACK",
+        "NORTHERN SHOVELER",
+        "GREATER SCAUP",
+        "WOOD DUCK",
+        "CANADA GOOSE",
+        "SNOW GOOSE",
+        "GREATER WHITE-FRONTED GOOSE",
+        "TUNDRA SWAN"
+      ) ~ "Waterfowl",
+
+      # Gulls, Terns & Seabirds
+      c(
+        "GULL",
+        "LAUGHING GULL",
+        "HERRING GULL",
+        "RING-BILLED GULL",
+        "BONAPARTE'S GULL",
+        "GREAT BLACK-BACKED GULL",
+        "GLAUCOUS-WINGED GULL",
+        "WESTERN GULL",
+        "CALIFORNIA GULL",
+        "FRANKLIN'S GULL",
+        "GLAUCOUS GULL",
+        "TERNS",
+        "COMMON TERN",
+        "BROWN PELICAN",
+        "DOUBLE-CRESTED CORMORANT",
+        "BONIN PETREL",
+        "LAYSAN ALBATROSS",
+        "BLACK-FOOTED ALBATROSS",
+        "WHITE-TAILED TROPICBIRD",
+        "ANHINGA"
+      ) ~ "Gulls, Terns & Seabirds",
+
+      # Shorebirds & Wading Birds
+      c(
+        "SHOREBIRD",
+        "SANDPIPER",
+        "WILSON'S SNIPE",
+        "SEMIPALMATED SANDPIPER",
+        "AMERICAN WOODCOCK",
+        "LEAST SANDPIPER",
+        "WESTERN SANDPIPER",
+        "UPLAND SANDPIPER",
+        "HUDSONIAN GODWIT",
+        "BUFF-BREASTED SANDPIPER",
+        "WILLET",
+        "SANDERLING",
+        "RED KNOT",
+        "SPOTTED SANDPIPER",
+        "DUNLIN",
+        "SOLITARY SANDPIPER",
+        "PLOVERS",
+        "KILLDEER",
+        "PACIFIC GOLDEN-PLOVER",
+        "SEMIPALMATED PLOVER",
+        "AMERICAN GOLDEN-PLOVER",
+        "EGRET",
+        "CATTLE EGRET",
+        "GREAT BLUE HERON",
+        "GREAT EGRET",
+        "YELLOW BITTERN",
+        "SANDHILL CRANE",
+        "AMERICAN COOT"
+      ) ~ "Shorebirds & Wading Birds",
+
+      # Raptors & Vultures
+      c(
+        "HAWK",
+        "BALD EAGLE",
+        "RED-TAILED HAWK",
+        "ROUGH-LEGGED HAWK",
+        "SWAINSON'S HAWK",
+        "COOPER'S HAWK",
+        "NORTHERN HARRIER",
+        "RED-SHOULDERED HAWK",
+        "AMERICAN KESTREL",
+        "PEREGRINE FALCON",
+        "OSPREY",
+        "OWLS",
+        "EASTERN SCREECH-OWL",
+        "BARN OWL",
+        "BARRED OWL",
+        "SNOWY OWL",
+        "GREAT HORNED OWL",
+        "SHORT-EARED OWL",
+        "NEW WORLD VULTURES",
+        "TURKEY VULTURE",
+        "BLACK VULTURE"
+      ) ~ "Raptors & Vultures",
+
+      # Perching Birds
+      c(
+        "BLACKBIRD",
+        "BROWN-HEADED COWBIRD",
+        "GRACKLE",
+        "EASTERN MEADOWLARK",
+        "WESTERN MEADOWLARK",
+        "RED-WINGED BLACKBIRD",
+        "COMMON GRACKLE",
+        "MEADOWLARK",
+        "ORCHARD ORIOLE",
+        "BREWER'S BLACKBIRD",
+        "SPARROW",
+        "FINCH",
+        "WHITE-CROWNED SPARROW",
+        "SNOW BUNTING",
+        "HOUSE SPARROW",
+        "SAVANNAH SPARROW",
+        "LAPLAND LONGSPUR",
+        "WHITE-THROATED SPARROW",
+        "AMERICAN GOLDFINCH",
+        "INDIGO BUNTING",
+        "CHESTNUT MUNIA",
+        "SCALY-BREASTED MUNIA",
+        "SWALLOW",
+        "BARN SWALLOW",
+        "TREE SWALLOW",
+        "PURPLE MARTIN",
+        "CLIFF SWALLOW",
+        "BANK SWALLOW",
+        "NORTHERN ROUGH-WINGED SWALLOW",
+        "WOOD WARBLER",
+        "PALM WARBLER",
+        "NASHVILLE WARBLER",
+        "COMMON YELLOWTHROAT",
+        "YELLOW-RUMPED WARBLER",
+        "NORTHERN WATERTHRUSH",
+        "YELLOW WARBLER",
+        "CROW",
+        "AMERICAN CROW",
+        "BLUE JAY",
+        "COMMON RAVEN",
+        "THRUSHES",
+        "AMERICAN ROBIN",
+        "HERMIT THRUSH",
+        "SWAINSON'S THRUSH",
+        "BROWN THRASHER",
+        "GRAY CATBIRD",
+        "EUROPEAN STARLING",
+        "COMMON MYNA",
+        "PERCHING BIRDS",
+        "WREN",
+        "HORNED LARK",
+        "BLACK-CAPPED CHICKADEE",
+        "CAROLINA CHICKADEE",
+        "CEDAR WAXWING",
+        "CASSIN'S VIREO",
+        "AMERICAN PIPIT",
+        "SCISSOR-TAILED FLYCATCHER",
+        "RUBY-CROWNED KINGLET",
+        "RED-EYED VIREO",
+        "EASTERN PHOEBE"
+      ) ~ "Perching Birds",
+
+      # Pigeons & Doves
+      c(
+        "PIGEONS, DOVES",
+        "DOVE",
+        "ROCK PIGEON",
+        "MOURNING DOVE",
+        "ZEBRA DOVE",
+        "SPOTTED DOVE"
+      ) ~ "Pigeons & Doves",
+
+      # Upland Game Birds
+      c(
+        "RING-NECKED PHEASANT",
+        "WILD TURKEY",
+        "GRAY PARTRIDGE",
+        "PTARMIGANS",
+        "WILLOW PTARMIGAN"
+      ) ~ "Upland Game Birds",
+
+      # Other Specialized Birds
+      c(
+        "SWIFTS",
+        "CHIMNEY SWIFT",
+        "COMMON NIGHTHAWK",
+        "HAIRY WOODPECKER",
+        "YELLOW-BILLED CUCKOO",
+        "PARROTS"
+      ) ~ "Other Specialized Birds",
+
+      # Mammals - split by group
+      c("BRAZILIAN FREE-TAILED BAT", "HOARY BAT", "LITTLE BROWN BAT") ~ "Bats",
+      c("WHITE-TAILED DEER") ~ "Deer",
+      c(
+        "COYOTE",
+        "RED FOX",
+        "DOMESTIC DOG",
+        "DOMESTIC CAT",
+        "BLACK-TAILED JACKRABBIT",
+        "STRIPED SKUNK"
+      ) ~ "Other Mammals",
+
+      # Keep NA as NA; catch any unexpected non-NA strings
+      NA ~ NA_character_,
+      .default = NA
+    ))
+```
+
+```{r}
+freq <- table(cleaned_df$Precipitation)
+freq
+```
+
+```{r}
+freq <- table(cleaned_df$Flight.Phase)
+freq
+```
+
+```{r}
 cleaned_df <- df |>
   mutate(across(where(is.character), ~ na_if(.x, ""))) |>
   mutate(across(where(is.character), ~ na_if(.x, "UNKNOWN"))) |>
@@ -339,18 +598,7 @@ eda <- cleaned_df |>
     Engine.Type != "X" # get rid of engine type "Other"
   )
 
-eda <- eda |>
-  add_count(Airport, name = "airport_freq") |>
-  add_count(Engine.Make, name = "make_freq") |>
-  add_count(Engine.Model, name = "model_freq") |>
-  filter(
-    airport_freq >= 5,
-    make_freq >= 10,
-    model_freq >= 10
-  ) |>
-  select(-airport_freq, -make_freq, -model_freq) |>
-  clean_names()
-
+eda <- eda |> clean_names()
 
 #erin
 clean_data <- eda |>
@@ -454,7 +702,110 @@ clean_data <- clean_data |>
 ```
 
 ```{r}
+# Summary of unique values for every predictor
+category_check <- clean_data |>
+  select(-damage) |>
+  summarise(
+    across(
+      everything(),
+      ~ n_distinct(.x, na.rm = TRUE)
+    )
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "n_unique"
+  ) |>
+  mutate(
+    status = case_when(
+      n_unique == 0 ~ "All missing",
+      n_unique == 1 ~ "Only 1 category/value",
+      n_unique > 1 ~ "Multiple categories/values"
+    )
+  ) |>
+  arrange(n_unique)
+
+print(category_check, n = Inf)
+```
+
+```{r}
+freq <- table(clean_data$damage)
+freq
+```
+
+```{r}
+freq <- table(clean_data$new_species_name)
+freq
+```
+
+```{r}
 clean_data
+```
+
+```{r}
+clean_data <- clean_data %>%
+  mutate(
+    op = str_to_upper(str_squish(coalesce(OPERATOR, "UNKNOWN"))),
+
+    operator_grp = case_when(
+      str_detect(op, "^UNKNOWN") ~ "Unknown",
+
+      str_detect(op, "^GOVERNMENT$|COAST GUARD|CUSTOMS AND BORDER|^FAA$|DEPT OF|DEPARTMENT OF|MILITARY|NASA") ~
+        "Government/Military",
+
+      str_detect(op, "UNIVERSITY|ACADEMY|FLIGHT SCHOOL|FLYING INC|PLANESENSE|^ATP") ~
+        "Flight school/Training",
+
+      str_detect(op, "PHI AVIATION|ERA HELICOPTERS|HELICOPTER|^ERA AVIATION|AIR MEDICAL|LIFE FLIGHT") ~
+        "Helicopter/Air medical",
+
+      str_detect(op, "^BUSINESS$|PRIVATELY OWNED|NETJETS|FLEXJET|EXECUTIVE JET|FLIGHT OPTIONS|XOJET|JET LINX|CHARTER|JET SUITE|AIRSHARE|CORPORATE|CITATIONAIR|FLYEXCLUSIVE|DELTA PRIVATE|PRIVATE|GULF FLITE|ULTIMATE JET|PRIESTER|BARON AVIATION|AMERIFLIGHT|BOEING COMMERCIAL|GULFSTREAM INTL|SILVERHAWK|CHANTILLY|AIR CHOICE ONE|USA JET|MARTINAIRE|FLTPLAN|FLIGHT EXPRESS") ~
+        "Business/Private/Charter",
+
+      str_detect(op, "FEDEX|^UPS|^ABX|ATLAS AIR|AIR TRANSPORT|CARGO|FREIGHT|ASTAR|KALITTA AIR$|AMERIJET|EMERY|AIRNET|QUEST DIAGNOSTICS|EXPRESS ONE|MOUNTAIN AIR|WIGGINS|^SOUTHERN AIR$|^21 AIR|DHL") ~
+        "Cargo/Freight",
+
+      str_detect(op, "AIR CANADA|JAPAN AIRLINES|BRITISH AIRWAYS|LUFTHANSA|AER LINGUS|VIRGIN ATLANTIC|CATHAY|AVIANCA|ALL NIPPON|AIR FRANCE|QATAR|AEROMEXICO|EMIRATES|COPA|KOREAN|QANTAS|EVA AIR|KLM|CHINA AIRLINES|SCANDANAVIAN|AIR NEW ZEALAND|TUI|SWISSAIR|NIPPON|ALITALIA|IBERIA|TURKISH|SINGAPORE|ETIHAD|LATAM|INTERJET|ICELANDAIR|EL AL|AIR JAMAICA|TACA|AIR TRANSAT|CANADIAN AIRLINES|AIR ONTARIO|BWIA") ~
+        "Foreign carrier",
+
+      str_detect(op, "SOUTHWEST|JETBLUE|SPIRIT AIR|FRONTIER|ALLEGIANT|AIRTRAN|VIRGIN AMERICA|SUN COUNTRY|BREEZE|AVELO|VOLARIS|WESTJET|RENO AIR|VALUJET|SKYBUS|USA 3000|VANGUARD|PEOPLE EXPRESS|MIDWAY AIRLINES|PORTER AIRLINES|ATA AIRLINES|SUN AIR|PAN AM|MIDWEST AIRLINES|INDEPENDENCE AIR|NORTH AMERICAN|FREEDOM AIRLINES|SHUTTLE AMERICA|USAIR SHUTTLE|EMPIRE AIRLINES|RYAN INTL") ~
+        "Low-cost carrier",
+
+      str_detect(op, "AMERICAN AIRLINES|UNITED AIRLINES|DELTA AIR|US ?AIRWAYS|^1US|NORTHWEST|CONTINENTAL AIR|AMERICA WEST|TRANS WORLD AIRLINES|ALASKA AIRLINES|HAWAIIAN|ALOHA AIRLINES|EASTERN|PAN AMERICAN") ~
+        "US legacy/major",
+
+      str_detect(op, "SKYWEST|ENVOY|REPUBLIC|PSA AIR|MESA|ENDEAVOR|PIEDMONT|EXPRESSJET|PINNACLE|COMMUTEAIR|GOJET|COMAIR|AMERICAN EAGLE|HORIZON|COMPASS|CHAUTAUQUA|TRANS STATES|GREAT LAKES|CAPE AIR|COLGAN|ATLANTIC SOUTHEAST|ATLANTIC COAST|AIR WISCONSIN|MESABA|ALLEGHENY|WESTAIR|UFS|UNITED EXPRESS|BUSINESS EXPRESS|SKY REGIONAL|CCAIR|PENAIR|HENSON|GMJ|KEY LIME|SWIFT AIR|ALASKA CENTRAL|ADI SHUTTLE|ALPINE|SOUTHEAST AIRLINES|CSA AIR|ISLAND AIR|SILVER AIRWAYS|MOKULELE|BERING|WINGS WEST|AIR MIDWEST|CENTRAL AIR SOUTHWEST|SKYWAY|AIR GEORGIAN|NASHVILLE EAGLE|CHICAGO EXPRESS|FLAGSHIP|XTRA AIRWAYS|AEROSUN|TRANS WORLD EXPRESS|SOUTHERN AIRWAYS|BOSTON-MAINE|JAZZ|OMNI AIR|BIGSKY|TRANS AIR") ~
+        "Regional/Commuter",
+
+      TRUE ~ "Other"
+    ),
+    operator_grp = factor(
+      operator_grp,
+      levels = c("US legacy/major", "Low-cost carrier", "Regional/Commuter",
+                 "Foreign carrier", "Cargo/Freight", "Business/Private/Charter",
+                 "Helicopter/Air medical", "Flight school/Training",
+                 "Government/Military", "Other", "Unknown")
+    )
+  ) %>%
+  select(-op)
+
+# Sanity checks --------------------------------------------------------------
+clean_data %>% count(operator_grp, sort = TRUE)
+
+# What landed in "Other"? Skim the biggest ones and add rules if needed
+clean_data %>%
+  filter(operator_grp == "Other") %>%
+  count(OPERATOR, sort = TRUE) %>%
+  head(40)
+
+# Use in the model -------------------------------------------------------------
+# Pick a reference level with lots of data, e.g. US legacy/major:
+# df$operator_grp <- relevel(df$operator_grp, ref = "US legacy/major")
+# mgcv::gam(damage ~ ... + operator_grp, family = binomial, data = df)
+#
+# Note: "Unknown" is ~28% of rows. Keep it as its own level (don't drop it or
+# merge it into "Other"): it's a missingness category and may itself predict
+# damage (e.g., unreported/minor strikes are less likely to be tied to an operator).
 ```
 
 ```{r}
@@ -899,7 +1250,7 @@ print(categorical_summary)
 
 ```{r}
 # Summary of unique values for every predictor
-category_check <- eda_data |>
+category_check <- clean_data |>
   select(-damage) |>
   summarise(
     across(
@@ -1165,3 +1516,544 @@ print(selected_variables)
 ```{r}
 table(enet_data$damage, useNA = "ifany")
 ```
+
+ok so we def do want to look at those variables. but can't rly count out other vars just yet, b/c other vars might have nonlinear relationships w damage. let's start by just fitting a GAM with these 2 vars
+
+```{r}
+train_data <- train_data %>%
+  add_count(new_species_name, name = "species_n") %>%
+  filter(species_n >= 5) %>%
+  select(-species_n)
+```
+
+```{r}
+library(mgcv)
+
+gam_selected <- gam(
+  damage ~ flight_phase + new_species_name,
+  data = train_data,
+  family = binomial(link = "logit"),
+  method = "REML"
+)
+
+summary(gam_selected)
+```
+
+this is not great... let's add more to the GAM! start with incident month
+
+```{r}
+gam_2 <- gam(
+  damage ~
+    flight_phase + factor(incident_month) +
+    new_species_name,
+  data = train_data,
+  family = binomial(link = "logit"),
+  method = "REML",
+  select = TRUE
+)
+```
+
+```{r}
+summary(gam_2)
+```
+
+```{r}
+anova(gam_selected, gam_2)
+```
+
+floppp let's add something else instead
+
+```{r}
+gam_2 <- gam(
+  damage ~
+    flight_phase + faa_region *
+    new_species_name,
+  data = train_data,
+  family = binomial(link = "logit"),
+  method = "REML",
+  select = TRUE
+)
+summary(gam_2)
+```
+
+have tried and not significant: faa_region, precipitation, engine type, engine2 position, engines, engine model,
+
+```{r}
+gam_2 <- gam(
+  damage ~
+    flight_phase + new_species_name + engine1_position,
+  data = train_data,
+  family = binomial(link = "logit"),
+  method = "REML",
+  select = TRUE
+)
+summary(gam_2)
+```
+
+```{r}
+anova(gam_selected, gam_2)
+```
+
+```{r}
+gam_3 <- gam(
+  damage ~
+    flight_phase + new_species_name + engine1_position + engine_make,
+  data = train_data,
+  family = binomial(link = "logit"),
+  method = "REML",
+  select = TRUE
+)
+summary(gam_3)
+```
+
+```{r}
+gam_4 <- gam(
+  damage ~
+    flight_phase + new_species_name + engine1_position + engine_make + aircraft_mass,
+  data = train_data,
+  family = binomial(link = "logit"),
+  method = "REML",
+  select = TRUE
+)
+summary(gam_4) 
+```
+
+```{r}
+anova(gam_3, gam_4)
+```
+
+```{r}
+library(mgcv)
+library(dplyr)
+
+gam_data <- train_data %>%
+  mutate(
+    # Categorical variables
+    engine_type = as.factor(engine_type),
+    engine1_position = as.factor(engine1_position),
+    engine2_position = as.factor(engine2_position),
+    engines = as.factor(engines),
+    engine_make = as.factor(engine_make),
+    engine_model = as.factor(engine_model),
+    aircraft_mass = as.factor(aircraft_mass),
+    faa_region = as.factor(faa_region),
+    airport = as.factor(airport),
+    flight_phase = as.factor(flight_phase),
+    visibility = as.factor(visibility),
+    precipitation = as.factor(precipitation),
+    warning_issued = as.factor(warning_issued),
+    operator = as.factor(operator),
+    new_species_name = as.factor(new_species_name),
+
+    # Continuous variables
+    incident_month = as.numeric(incident_month),
+    incident_year = as.numeric(incident_year),
+    height = as.numeric(height),
+    distance = as.numeric(distance),
+    speed = as.numeric(speed)
+  )
+```
+
+```{r}
+gam_full <- gam(
+  damage ~
+    # Engine characteristics
+    engine_type +
+    engine1_position +
+    engine2_position +
+    engine_make +
+    engine_model +
+
+    # Aircraft characteristics
+    aircraft_mass +
+
+    # Location
+    faa_region +
+    airport +
+
+    # Time
+    s(incident_month, bs = "cc", k = 5) +
+    s(incident_year, k = 5) +
+
+    # Flight characteristics
+    flight_phase +
+    s(height, k = 5) +
+    s(distance, k = 5) +
+    s(speed, k = 5) +
+
+    # Environmental conditions
+    visibility +
+    precipitation +
+
+    # Other characteristics
+    warning_issued +
+    operator +
+    new_species_name,
+
+  data = gam_data,
+  family = binomial(link = "logit"),
+  method = "REML",
+  select = TRUE,
+  knots = list(incident_month = c(0.5, 12.5))
+)
+```
+
+#### look at nonlinear effects
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+height_damage <- train_data |>
+  mutate(height_bin = cut(
+    height,
+    breaks = seq(0, max(height, na.rm = TRUE), length.out = 21),
+    include.lowest = TRUE
+  )) |>
+  group_by(height_bin) |>
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  filter(n > 0)
+
+ggplot(height_damage, aes(x = height_bin, y = damage_rate)) +
+  geom_point(aes(size = n)) +
+  geom_line(aes(group = 1)) +
+  labs(
+    title = "Aircraft Damage Rate by Strike Height",
+    x = "Strike Height",
+    y = "Proportion Resulting in Damage",
+    size = "Number of Strikes"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+month_damage <- train_data |>
+  group_by(incident_month) |>
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  )
+
+ggplot(month_damage, aes(
+  x = factor(incident_month, levels = 1:12),
+  y = damage_rate
+)) +
+  geom_col(fill = "steelblue") +
+  geom_text(
+    aes(label = paste0("n=", n)),
+    vjust = -0.5,
+    size = 3
+  ) +
+  scale_x_discrete(labels = month.abb) +
+  scale_y_continuous(
+    labels = scales::percent,
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Aircraft Damage Rate by Incident Month",
+    x = "Incident Month",
+    y = "Damage Rate"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(scales)
+
+engine_position_damage <- train_data %>%
+  group_by(engine1_position) %>%
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  filter(n >= 5)
+
+ggplot(engine_position_damage,
+       aes(x = reorder(engine1_position, damage_rate),
+           y = damage_rate)) +
+  geom_col() +
+  geom_text(
+    aes(label = paste0(
+      percent(damage_rate, accuracy = 0.1),
+      "\n(n=", n, ")"
+    )),
+    hjust = -0.1,
+    size = 3
+  ) +
+  coord_flip() +
+  scale_y_continuous(
+    labels = percent,
+    limits = c(0, max(engine_position_damage$damage_rate) * 1.2)
+  ) +
+  labs(
+    title = "Aircraft Damage Rate by Engine 1 Position",
+    x = "Engine 1 Position",
+    y = "Damage Rate"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+precip_damage <- train_data %>%
+  group_by(precipitation) %>%
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  filter(n >= 5)
+
+ggplot(precip_damage,
+       aes(x = reorder(precipitation, damage_rate),
+           y = damage_rate)) +
+  geom_col() +
+  geom_text(
+    aes(label = paste0(round(damage_rate * 100, 1), "%\n(n=", n, ")")),
+    vjust = -0.3,
+    size = 3
+  ) +
+  coord_flip() +
+  labs(
+    title = "Aircraft Damage Rate by Precipitation",
+    x = "Precipitation",
+    y = "Damage Rate"
+  ) +
+  scale_y_continuous(
+    labels = scales::percent,
+    limits = c(0, max(precip_damage$damage_rate) * 1.2)
+  ) +
+  theme_minimal()
+```
+
+```{r}
+library(ggplot2)
+ggplot(train_data, aes(
+  x = height,
+  y = as.numeric(damage == "Yes")
+)) +
+  geom_jitter(height = 0.05, width = 0, alpha = 0.15) +
+  geom_smooth(
+    method = "loess",
+    formula = y ~ x,
+    se = TRUE
+  ) +
+  facet_wrap(~ flight_phase) +
+  labs(
+    title = "Aircraft Damage vs. Strike Height by Flight Phase",
+    x = "Strike Height",
+    y = "Damage (0 = No, 1 = Yes)"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+mass_wildlife <- train_data |>
+  group_by(aircraft_mass, new_species_name) |>
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  ) 
+
+ggplot(mass_wildlife, aes(
+  x = new_species_name,
+  y = factor(aircraft_mass),
+  fill = damage_rate
+)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(
+    low = "white",
+    high = "red",
+    labels = scales::percent
+  ) +
+  labs(
+    title = "Aircraft Damage Rate by Aircraft Mass and Wildlife Group",
+    x = "Wildlife Group",
+    y = "Aircraft Mass",
+    fill = "Damage Rate"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+
+waterfowl and aircraft mass 1 and 3, upland game birds and aircraft mass 3
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+wildlife_engine <- train_data |>
+  group_by(new_species_name, engine_type_clean) |>
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  ) 
+
+ggplot(wildlife_engine, aes(
+  x = new_species_name,
+  y = engine_type_clean,
+  fill = damage_rate
+)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(
+    low = "white",
+    high = "red",
+    labels = scales::percent
+  ) +
+  labs(
+    title = "Aircraft Damage Rate by Wildlife Group and Engine Type",
+    x = "Wildlife Group",
+    y = "Engine Type",
+    fill = "Damage Rate"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+
+upland game birds x turboprop
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+month_wildlife <- train_data |>
+  group_by(incident_month, new_species_name) |>
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  )
+
+ggplot(month_wildlife, aes(
+  x = new_species_name,
+  y = factor(incident_month, levels = 1:12),
+  fill = damage_rate
+)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(
+    low = "white",
+    high = "red",
+    labels = scales::percent
+  ) +
+  scale_y_discrete(
+    labels = month.abb,
+    drop = FALSE
+  ) +
+  labs(
+    title = "Aircraft Damage Rate by Month and Wildlife Group",
+    x = "Wildlife Group",
+    y = "Incident Month",
+    fill = "Damage Rate"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+
+pigeons and doves for june, raptors and vultures for june, upland game birds for april
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+species_region <- train_data |>
+  group_by(faa_region, new_species_name) |>
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  ) 
+
+ggplot(species_region, aes(
+  x = new_species_name,
+  y = faa_region,
+  fill = damage_rate
+)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(
+    low = "white",
+    high = "red",
+    labels = scales::percent
+  ) +
+  labs(
+    title = "Aircraft Damage Rate by Wildlife Group and FAA Region",
+    x = "Wildlife Group",
+    y = "FAA Region",
+    fill = "Damage Rate"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+
+AWP and ANM x bats, ACE and AAL for raptors and vultures, ASO and shorebirds, ASO and AGL for waterfowl
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+species_region_month <- train_data |>
+  group_by(faa_region, incident_month, new_species_name) |>
+  summarise(
+    n = n(),
+    damage_rate = mean(damage == "Yes", na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  filter(n >= 2)
+
+ggplot(species_region_month, aes(
+  x = new_species_name,
+  y = factor(incident_month, levels = 1:12),
+  fill = damage_rate
+)) +
+  geom_tile(color = "white") +
+  facet_wrap(~ faa_region) +
+  scale_fill_gradient(
+    low = "white",
+    high = "red",
+    labels = scales::percent
+  ) +
+  scale_y_discrete(
+    labels = month.abb,
+    drop = FALSE
+  ) +
+  labs(
+    title = "Aircraft Damage Rate by Wildlife Group, Month, and FAA Region",
+    x = "Wildlife Group",
+    y = "Month",
+    fill = "Damage Rate"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+
+sorry this is so shit to read but it's kinda cool
+
+winter in AGL: seabirds and waterfowl. summer in ASW: pigons and doves
