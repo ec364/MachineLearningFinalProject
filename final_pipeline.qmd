@@ -330,7 +330,7 @@ clean_data <- clean_data |>
       engine_type == "F" ~ "Turboshaft",
       TRUE ~ "Unknown"
     ),
-  warning_issued = case_when(
+  warning_issued = case_when( # double check this
       warning_issued == "Y" ~ "Y",
       warning_issued == "N" ~ "N",
       TRUE ~ "Unknown"
@@ -617,9 +617,22 @@ if ("damage" %in% names(clean_data)) {
 ## Quantifying Missingness
 
 ```{r}
+set.seed(2026)
+
+clean_data_id <- clean_data |> mutate(.row_id = row_number())
+
+train_data <- clean_data_id |> slice_sample(prop = 0.8)
+test_data <- clean_data_id |> anti_join(train_data, by = ".row_id")
+
+# Remove the helper ID column
+train_data <- train_data |> select(-.row_id)
+test_data <- test_data |> select(-.row_id)
+```
+
+```{r}
 library(mice)
 
-imputation_data <- clean_data |>
+imputation_data <- train_data |>
   select(
     height, distance, speed,
     damage, flight_phase, new_species_name,
@@ -663,6 +676,8 @@ completed_data <- complete(imp, 1)
 
 colSums(is.na(completed_data[, c("height", "distance", "speed")]))
 ```
+
+run stuff up until here ———————
 
 ```{r}
 library(mice)
