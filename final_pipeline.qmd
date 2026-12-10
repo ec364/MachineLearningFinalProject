@@ -617,6 +617,35 @@ if ("damage" %in% names(clean_data)) {
 ## Quantifying Missingness
 
 ```{r}
+library(mice)
+
+imputation_data <- clean_data |>
+  select(
+    height, distance, speed,
+    damage, flight_phase, new_species_name,
+    engine_type_clean, aircraft_type,
+    region_group, incident_month,
+    incident_year
+  )
+
+# Initialize MICE
+ini <- mice(imputation_data, maxit = 0)
+
+# Use predictive mean matching for continuous variables
+methods <- ini$method
+methods[c("height", "distance", "speed")] <- "pmm"
+
+# Run multiple imputation
+imp <- mice(
+  imputation_data,
+  m = 20,
+  maxit = 10,
+  method = methods,
+  seed = 123
+)
+```
+
+```{r}
 continuous_vars <- c(
   "incident_year",
   "height",
@@ -763,4 +792,69 @@ clean_data |>
     Speed_Median = median(speed, na.rm = TRUE),
     .groups = "drop"
   )
+```
+
+```{r}
+library(mice)
+
+imputation_data <- clean_data |>
+  select(
+    height, distance, speed,
+    damage, flight_phase, new_species_name,
+    engine_type_clean, aircraft_type,
+    region_group, incident_month,
+    incident_year
+  )
+
+# Initialize MICE
+ini <- mice(imputation_data, maxit = 0)
+
+# Use predictive mean matching for continuous variables
+methods <- ini$method
+methods[c("height", "distance", "speed")] <- "pmm"
+
+# Run multiple imputation
+imp <- mice(
+  imputation_data,
+  m = 20,
+  maxit = 10,
+  method = methods,
+  seed = 123
+)
+```
+
+```{r}
+plot(imp)
+
+densityplot(imp, ~ height)
+densityplot(imp, ~ distance)
+densityplot(imp, ~ speed)
+```
+
+```{r}
+imp
+```
+
+```{r}
+methods <- make.method(imputation_data)
+
+methods[] <- ""
+
+methods[c("height", "distance", "speed")] <- "pmm"
+
+imp <- mice(
+  imputation_data,
+  m = 20,
+  maxit = 10,
+  method = methods,
+  seed = 123
+)
+```
+
+```{r}
+methods <- make.method(imputation_data)
+
+print(methods)
+print(sapply(imputation_data, class))
+print(colSums(is.na(imputation_data)))
 ```
