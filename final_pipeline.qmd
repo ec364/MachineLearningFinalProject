@@ -628,6 +628,54 @@ imputation_data <- clean_data |>
     incident_year
   )
 
+# Explicitly assign methods
+methods <- make.method(imputation_data)
+methods[] <- ""
+methods[c("height", "distance", "speed")] <- "pmm"
+
+# Only use variables needed to predict the missing values
+pred <- make.predictorMatrix(imputation_data)
+pred[, c("damage", "flight_phase", "new_species_name",
+         "engine_type_clean", "aircraft_type",
+         "region_group", "incident_month", "incident_year")] <- 1
+diag(pred) <- 0
+
+# Start small
+imp <- mice(
+  imputation_data,
+  m = 5, # change to 3 if error
+  maxit = 5, # change to 2 if error
+  method = methods,
+  predictorMatrix = pred,
+  seed = 123,
+  printFlag = TRUE
+)
+```
+
+```{r}
+densityplot(imp, ~ height)
+#densityplot(imp, ~ distance)
+#densityplot(imp, ~ speed)
+```
+
+```{r}
+completed_data <- complete(imp, 1)
+
+colSums(is.na(completed_data[, c("height", "distance", "speed")]))
+```
+
+```{r}
+library(mice)
+
+imputation_data <- clean_data |>
+  select(
+    height, distance, speed,
+    damage, flight_phase, new_species_name,
+    engine_type_clean, aircraft_type,
+    region_group, incident_month,
+    incident_year
+  )
+
 # Initialize MICE
 ini <- mice(imputation_data, maxit = 0)
 
