@@ -1,0 +1,291 @@
+---
+title: "erin_modeling"
+format: pdf
+editor: visual
+---
+
+Load data
+
+```{r}
+library(tidyverse)
+modeling_data <- read_csv("cleaned_data.csv")
+
+```
+
+## attempt 3 (please work)
+
+```{r}
+#| cache: true
+###############################################################################
+# WILDLIFE STRIKE DAMAGE MODEL
+# Goal:   Predict whether a strike causes aircraft damage (damage = 1 / 0)
+# Models: (A) Logistic regression   (B) Gradient boosting (xgboost)
+# Needs:  install.packages(c("tidymodels", "xgboost", "glmnet", "readr", "dplyr"))
+# Input:  cleaned_data.csv in the working directory
+###############################################################################
+
+
+# =============================================================================
+# 0. SETUP: load packages and fix the random seed
+# =============================================================================
+library(tidymodels)   # rsample, recipes, parsnip, workflows, yardstick
+library(readr)        # read_csv
+library(dplyr)        # data wrangling
+library(ggplot2)      # plots (also loaded by tidymodels)
+
+tidymodels_prefer()   # resolve function-name conflicts in favour of tidymodels
+set.seed(42)          # reproducible split and model fitting
+
+# Quick-test switch: set to e.g. 20000 to run on a random subset first and
+# confirm the script works end to end, then set back to NULL for the full run.
+SAMPLE_ROWS <- NULL
+
+# Progress helper: prints a timestamped message so you can see which step is running
+msg <- function(...) cat(format(Sys.time(), "%H:%M:%S"), "-", ..., "\n")
+
+
+# =============================================================================
+# 1. LOAD DATA
+# =============================================================================
+
+# 1a. Predictors (column names in the CSV -> your predictor list)
+cat_vars <- c(
+  "engine_type_clean",   # Engine Type
+  "engine1_position",    # Engine 1 Position
+  "engine2_position",    # Engine 2 Position
+  "aircraft_mass",       # Aircraft Mass
+  "aircraft_type",       # Aircraft Type
+  "region_group",        # Region (originally FAA region)
+  "visibility",          # Visibility
+  "fog",                 # Fog
+  "rain",                # Rain
+  "snow",                # Snow
+  "warning_issued",      # Warning Issued
+  "operator_detail",     # Operator
+  "new_species_name"     # Species group
+)
+num_vars <- c(
+  "incident_month",      # Incident Month
+  "incident_year",       # Incident Year
+  "height",              # Height
+  "distance",            # Distance
+  "speed"                # Speed
+)
+
+# 1b. Read the file (everything as text except the numeric columns).
+#     na = character() keeps "Unknown"/"NA" strings as real category values.
+raw <- read_csv(
+  "cleaned_data.csv",
+  col_types = cols(.default = col_character(),
+                   damage         = col_integer(),
+                   incident_month = col_double(),
+                   incident_year  = col_double(),
+                   height         = col_double(),
+                   distance       = col_double(),
+                   speed          = col_double()),
+  na = character()
+)
+
+# 1c. Keep only the outcome and predictors; set types.
+#     damage is a factor with "1" listed first so yardstick treats damage as
+#     the "event" when computing AUC, precision and recall.
+dat <- raw |>
+  select(damage, all_of(cat_vars), all_of(num_vars)) |>
+  mutate(
+    damage = factor(damage, levels = c(1, 0)),
+    across(all_of(cat_vars), as.factor)
+  )
+
+if (!is.null(SAMPLE_ROWS)) dat <- slice_sample(dat, n = SAMPLE_ROWS)
+
+msg("Data loaded.")
+cat("Rows:", nrow(dat),
+    "| damage rate:", round(mean(dat$damage == "1"), 4), "\n")
+
+
+# =============================================================================
+# 2. TRAIN / TEST SPLIT (80/20, stratified on damage)
+# =============================================================================
+split <- initial_split(dat, prop = 0.80, strata = damage)
+train <- training(split)
+test  <- testing(split)
+
+
+# =============================================================================
+# 3. PREPROCESSING OF NUMERIC VARIABLES
+# =============================================================================
+
+# 3a. Caps for extreme values, computed from the TRAINING set only
+#     (avoids leaking test-set information). speed reaches 2,500 in the raw data.
+caps <- train |>
+  summarise(across(c(height, distance, speed), ~ quantile(.x, 0.999)))
+
+# 3b. Cap height/distance/speed, then log-transform height and distance
+#     because both are heavily right-skewed.
+prep_numeric <- function(df) {
+  df |>
+    mutate(
+      height     = pmin(height,   caps$height),
+      distance   = pmin(distance, caps$distance),
+      speed      = pmin(speed,    caps$speed),
+      log_height = log1p(height),
+      log_dist   = log1p(distance)
+    ) |>
+    select(-height, -distance)       # keep the logged versions only
+}
+train <- prep_numeric(train)
+test  <- prep_numeric(test)
+
+
+# =============================================================================
+# 4. RECIPES (how each model sees the predictors)
+# =============================================================================
+
+# 4a. Logistic regression: dummy-code categoricals, standardise numerics.
+#     One level per factor is dropped (reference level) to avoid collinearity.
+rec_lr <- recipe(damage ~ ., data = train) |>
+  step_novel(all_nominal_predictors()) |>       # handle unseen levels at predict time
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors()) |>                  # drop constant columns
+  step_normalize(all_numeric_predictors())
+
+# 4b. Gradient boosting: one-hot encode (keep all levels); no scaling needed.
+rec_gb <- recipe(damage ~ ., data = train) |>
+  step_novel(all_nominal_predictors()) |>
+  step_dummy(all_nominal_predictors(), one_hot = TRUE) |>
+  step_zv(all_predictors())
+
+
+# =============================================================================
+# 5. MODEL SPECIFICATIONS AND FITTING
+# =============================================================================
+
+# 5a. Model A: logistic regression, fitted with glmnet instead of glm.
+#     glmnet is much faster on wide dummy-coded data and copes with rare
+#     levels that can make glm crawl. mixture = 0 is ridge (L2) and the tiny
+#     penalty makes it essentially an ordinary logistic regression.
+lr_spec <- logistic_reg(penalty = 1e-5, mixture = 0) |>
+  set_engine("glmnet") |>
+  set_mode("classification")
+
+# 5b. Model B: gradient boosting (up to 400 trees, stops early if a 15%
+#     validation slice stops improving for 20 rounds)
+#     nthread uses all but one CPU core; tree_method "hist" is xgboost's fast mode.
+gb_spec <- boost_tree(trees = 300, learn_rate = 0.08,
+                      tree_depth = 6, stop_iter = 20) |>
+  set_engine("xgboost", validation = 0.15,
+             nthread = max(1, parallel::detectCores() - 1),
+             tree_method = "hist") |>
+  set_mode("classification")
+
+# 5c. Fit each model inside a workflow (recipe + model)
+msg("Design matrix columns:", ncol(bake(prep(rec_lr), new_data = NULL)) - 1)
+msg("Fitting logistic regression...")
+lr_fit <- workflow() |> add_recipe(rec_lr) |> add_model(lr_spec) |> fit(train)
+msg("Logistic regression done. Fitting gradient boosting...")
+gb_fit <- workflow() |> add_recipe(rec_gb) |> add_model(gb_spec) |> fit(train)
+msg("Gradient boosting done.")
+
+
+# =============================================================================
+# 6. EVALUATION ON THE HELD-OUT TEST SET
+# =============================================================================
+
+# 6a. Helper: compute metrics + best-F1 threshold for one fitted model
+score <- function(fit, name) {
+  preds <- augment(fit, test)       # adds .pred_1 (P(damage)), .pred_0, .pred_class
+
+  # Threshold-free metrics
+  metrics <- bind_rows(
+    roc_auc(preds, damage, .pred_1),        # ROC-AUC
+    pr_auc(preds, damage, .pred_1),         # precision-recall AUC
+    brier_class(preds, damage, .pred_1)     # Brier score (lower is better)
+  ) |> mutate(model = name)
+
+  # Find the probability cut-off that maximises F1, using yardstick's PR curve
+  # (one fast pass over the data; recall/precision are given at every threshold)
+  threshold <- pr_curve(preds, damage, .pred_1) |>
+    filter(is.finite(.threshold), (precision + recall) > 0) |>
+    mutate(f1 = 2 * precision * recall / (precision + recall)) |>
+    slice_max(f1, n = 1, with_ties = FALSE) |>
+    transmute(model = name, t = .threshold, precision, recall, f1)
+
+  list(metrics = metrics, threshold = threshold, preds = preds)
+}
+
+# 6b. Score both models
+msg("Scoring on test set...")
+lr_res <- score(lr_fit, "Logistic")
+gb_res <- score(gb_fit, "GradBoost")
+msg("Scoring done.")
+
+# 6c. Print the comparison
+cat("\n--- Test-set metrics ---\n")
+print(
+  bind_rows(lr_res$metrics, gb_res$metrics) |>
+    select(model, .metric, .estimate) |>
+    tidyr::pivot_wider(names_from = .metric, values_from = .estimate)
+)
+
+cat("\n--- Best-F1 threshold, with precision and recall ---\n")
+print(
+  bind_rows(lr_res$threshold, gb_res$threshold) |>
+    select(model, threshold = t, precision, recall, f1)
+)
+
+# Baseline for context: a model with no skill has PR-AUC equal to the damage rate
+cat("\nNo-skill PR-AUC (damage prevalence in test set):",
+    round(mean(test$damage == "1"), 4), "\n")
+
+
+# =============================================================================
+# 7. INTERPRETATION
+# =============================================================================
+
+# 7a. Logistic regression coefficients (log-odds; numerics are standardised).
+#     Positive = higher damage risk relative to the reference level.
+cat("\n--- Logistic regression: 12 lowest and 12 highest coefficients ---\n")
+coefs <- tidy(extract_fit_parsnip(lr_fit)) |>
+  filter(term != "(Intercept)") |>
+  arrange(estimate)
+print(bind_rows(head(coefs, 12), tail(coefs, 12)))
+
+# 7b. Gradient boosting importance (total gain), rolled up from dummy columns
+#     back to the original variables.
+xgb_imp <- xgboost::xgb.importance(model = extract_fit_engine(gb_fit)) |>
+  as_tibble()
+
+# Map a dummy column name (e.g. "new_species_name_Deer") to its variable
+orig_var <- function(feat) {
+  hit <- cat_vars[startsWith(feat, paste0(cat_vars, "_"))]
+  if (length(hit) > 0) hit[which.max(nchar(hit))] else feat
+}
+
+var_imp <- xgb_imp |>
+  mutate(variable = vapply(Feature, orig_var, character(1))) |>
+  group_by(variable) |>
+  summarise(gain = sum(Gain), .groups = "drop") |>
+  arrange(desc(gain))
+
+cat("\n--- Gradient boosting: gain importance by variable ---\n")
+print(var_imp, n = Inf)
+
+# 7c. Importance plot
+ggplot(var_imp, aes(x = reorder(variable, gain), y = gain)) +
+  geom_col() +
+  coord_flip() +
+  labs(x = NULL,
+       y = "Total gain (share of model improvement)",
+       title = "Gradient boosting: variable importance")
+```
+
+```{r}
+# Odds ratios are easier to explain than log-odds
+coefs |> mutate(odds_ratio = exp(estimate)) |> arrange(desc(odds_ratio)) |> View()
+
+# Only the species effects
+coefs |> filter(grepl("new_species_name", term)) |> arrange(desc(estimate)) |> View()
+
+# Save to a file
+write_csv(coefs, "logistic_coefficients.csv")
+```
