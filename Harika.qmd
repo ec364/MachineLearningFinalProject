@@ -8,8 +8,133 @@ editor: visual
 library(tidyverse)
 library(janitor)
 library(tidymodels)
+library(glmnet)
 ```
 
+# Modelling Work
+
+```{r}
+#| label: data
+
+df <- read_csv("cleaned_data.csv")
+```
+
+```{r}
+#| label: elastic-net
+#| cache: true
+
+# 2. Select exact target and predictor columns from your dataset
+selected_cols <- c(
+  "damage", # Response (0/1)
+  "engine_type_clean", # Engine Type (Turbofan, Piston, Turboprop, etc.)
+  "engine1_position", # Engine 1 Position (1, 4, 5, 6, 7, Unknown, NA)
+  "engine2_position", # Engine 2 Position (1, 4, 5, 6, Unknown)
+  "aircraft_mass", # Aircraft Mass (1-5, Unknown)
+  "aircraft_type", # Aircraft Type (A, B, Unknown)
+  "region_group", # Region (Pacific/Alaska, Mountain West, etc.)
+  "incident_month", # Incident Month (1-12)
+  "incident_year", # Incident Year (Numerical)
+  "height", # Height (Numerical)
+  "distance", # Distance (Numerical)
+  "speed", # Speed (Numerical)
+  "visibility", # Visibility (DAY, NIGHT, DAWN, DUSK, Unknown)
+  "fog", # Fog (Yes, No, Unknown)
+  "rain", # Rain (Yes, No, Unknown)
+  "snow", # Snow (Yes, No, Unknown)
+  "warning_issued", # Warning Issued (Y, N, Unknown)
+  "operator_group", # Operator (Passenger airline, Cargo / freight, etc.)
+  "new_species_name" # Wildlife Type (Perching Birds, Waterfowl, Unknown, etc.)
+)
+
+cat_cols <- c(
+  "engine_type_clean",
+  "engine1_position",
+  "engine2_position",
+  "aircraft_mass",
+  "aircraft_type",
+  "region_group",
+  "incident_month",
+  "visibility",
+  "fog",
+  "rain",
+  "snow",
+  "warning_issued",
+  "operator_group",
+  "new_species_name"
+)
+
+num_cols <- c("incident_year", "height", "distance", "speed")
+
+# 3. Clean and format predictors
+df_clean <- df %>%
+  select(all_of(selected_cols)) %>%
+  mutate(
+    # Replace true NAs in categorical columns with "Unknown" so rows aren't lost
+    across(
+      all_of(cat_cols),
+      ~ ifelse(is.na(.) | . == "", "Unknown", as.character(.))
+    ),
+    across(all_of(cat_cols), as.factor),
+    # Ensure numerical columns are strictly numeric
+    across(all_of(num_cols), as.numeric),
+    damage = as.factor(damage)
+  ) %>%
+  # Drop only rows missing numerical values (height, distance, speed, year) or damage
+  na.omit()
+
+# 4. Build sparse design matrix and response vector
+x <- sparse.model.matrix(damage ~ ., data = df_clean)[, -1]
+y <- df_clean$damage
+
+# 5. Tune alpha and lambda via 10-fold cross-validation
+set.seed(123)
+fold_ids <- sample(1:10, size = length(y), replace = TRUE)
+alphas <- seq(0, 1, by = 0.2)
+
+cv_results <- lapply(alphas, function(a) {
+  cv <- cv.glmnet(
+    x,
+    y,
+    family = "binomial",
+    alpha = a,
+    foldid = fold_ids,
+    type.measure = "auc"
+  )
+  data.frame(
+    alpha = a,
+    lambda_min = cv$lambda.min,
+    lambda_1se = cv$lambda.1se,
+    max_auc = max(cv$cvm)
+  )
+})
+
+tuning_summary <- do.call(rbind, cv_results)
+print(tuning_summary)
+
+# 6. Fit final model with optimal alpha
+best_alpha <- tuning_summary$alpha[which.max(tuning_summary$max_auc)]
+final_cv <- cv.glmnet(
+  x,
+  y,
+  family = "binomial",
+  alpha = best_alpha,
+  foldid = fold_ids,
+  type.measure = "auc"
+)
+
+# 7. View non-zero predictors and Odds Ratios at lambda.1se
+coefs <- coef(final_cv, s = "lambda.1se")
+active_coefs <- coefs[coefs[, 1] != 0, , drop = FALSE]
+results_table <- data.frame(
+  feature = rownames(active_coefs),
+  log_odds = active_coefs[, 1],
+  odds_ratio = exp(active_coefs[, 1])
+)
+print(results_table[order(-abs(results_table$log_odds)), ])
+```
+
+
+# Below: Initial Work
 ```{r}
 df <- read.csv("database.csv")
 colnames(df)
