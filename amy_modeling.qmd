@@ -1,5 +1,5 @@
 ---
-title: "final_pipeline"
+title: "amy_modeling"
 format: pdf
 editor: visual
 ---
@@ -48,7 +48,7 @@ df <- df |>
   ) |>
   mutate(
     across(
-      where(is.character) & !any_of(c("Precipitation", "Flight.Impact")),   # <- changed line
+      where(is.character),
       ~ if_else(
         .x %in% c("UNKNOWN", "NONE", "N/A", "NA", "N.A."),
         NA_character_,
@@ -435,24 +435,29 @@ clean_data <- clean_data |>
     ),
 
     fog = case_when(
-      is.na(precipitation) ~ NA_integer_,
-      precipitation == "UNKNOWN" ~ NA_integer_,
-      str_detect(precipitation, "FOG") ~ 1L,
-      TRUE ~ 0L
+      is.na(precipitation) ~ "Unknown",
+      precipitation == "UNKNOWN" ~ "Unknown",
+      str_detect(precipitation, "FOG") ~ "Yes",
+      TRUE ~ "No"
     ),
 
     rain = case_when(
-      is.na(precipitation) ~ NA_integer_,
-      precipitation == "UNKNOWN" ~ NA_integer_,
-      str_detect(precipitation, "RAIN") ~ 1L,
-      TRUE ~ 0L
+      is.na(precipitation) ~ "Unknown",
+      precipitation == "UNKNOWN" ~ "Unknown",
+      str_detect(precipitation, "RAIN") ~ "Yes",
+      TRUE ~ "No"
     ),
 
     snow = case_when(
-      is.na(precipitation) ~ NA_integer_,
-      precipitation == "UNKNOWN" ~ NA_integer_,
-      str_detect(precipitation, "SNOW") ~ 1L,
-      TRUE ~ 0L
+      is.na(precipitation) ~ "Unknown",
+      precipitation == "UNKNOWN" ~ "Unknown",
+      str_detect(precipitation, "SNOW") ~ "Yes",
+      TRUE ~ "No"
+    ),
+
+    across(
+      c(fog, rain, snow),
+      ~ factor(.x, levels = c("No", "Yes", "Unknown"))
     )
   )
 ```
@@ -684,3 +689,174 @@ train_data_imputed <- train_data |>
     completed_data |> select(height, distance, speed)
   )
 ```
+
+# Modeling
+
+```{r}
+library(tidymodels)
+library(glmnet)
+# 1. standardize
+elastic_net_data <- train_data_imputed |>
+  select(
+    damage,
+    engine_type_clean,
+    engine1_position,
+    engine2_position,
+    aircraft_mass,
+    aircraft_type,
+    region_group,
+    incident_month,
+    incident_year,
+    height,
+    distance,
+    speed,
+    visibility,
+    fog,
+    rain,
+    snow,
+    warning_issued,
+    operator_group,
+    new_species_name
+  ) |>
+  mutate(
+    incident_month = factor(incident_month)
+  )
+
+# Make response a binary factor
+model_train <- elastic_net_data |>
+  mutate(
+    damage = factor(
+      ifelse(damage == 1, "Damage", "No damage"),
+      levels = c("Damage", "No damage")
+    )
+  )
+```
+
+```{r}
+colnames(model_train)
+```
+
+```{r}
+table(model_train$damage)
+table(model_train$engine_type_clean)
+table(model_train$engine1_position)
+table(model_train$engine2_position)
+table(model_train$aircraft_mass)
+table(model_train$aircraft_type)
+table(model_train$region_group)
+table(model_train$incident_year)
+table(model_train$height)
+table(model_train$distance)
+table(model_train$speed)
+table(model_train$visibility)
+table(model_train$fog)
+table(model_train$rain)
+table(model_train$snow)
+table(model_train$warning_issued)
+table(model_train$operator_group)
+table(model_train$new_species_name)
+```
+
+```{r}
+
+library(tidymodels)
+library(glmnet)
+library(Matrix)
+
+# 1. Prepare recipe
+enet_recipe <- recipe(damage ~ ., data = model_train) |>
+  step_dummy(all_nominal_predictors(), one_hot = TRUE) |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors())
+
+prepped_recipe <- recipes::prep(enet_recipe, training = model_train)
+
+baked_data <- recipes::bake(
+  prepped_recipe,
+  new_data = model_train
+)
+
+# 2. Create sparse predictor matrix
+x <- as.matrix(
+  baked_data |> select(-damage)
+)
+x <- Matrix::Matrix(x, sparse = TRUE)
+
+# 3. Encode response
+y <- as.integer(model_train$damage == "Damage")
+
+# 4. Cross-validated elastic net
+set.seed(2026)
+
+enet_cv <- glmnet::cv.glmnet(
+  x = x,
+  y = y,
+  family = "binomial",
+  alpha = 0.5,
+  nfolds = 3,
+  type.measure = "auc",
+  parallel = FALSE
+)
+
+# 5. Inspect results
+enet_cv$lambda.min
+enet_cv$lambda.1se
+
+coef(enet_cv, s = "lambda.min")
+```
+
+```{r}
+enet_recipe <- recipe(damage ~ ., data = model_train) |>
+
+  # Convert categorical variables into dummy variables
+  step_dummy(all_nominal_predictors(), one_hot = TRUE) |>
+
+  # Remove variables with zero variance
+  step_zv(all_predictors()) |>
+
+  # Standardize numeric predictors
+  step_normalize(all_numeric_predictors())
+# 2. Set up CV
+set.seed(2026)
+
+folds <- vfold_cv(
+  model_train,
+  v = 3,
+  strata = damage
+)
+
+enet_model <- logistic_reg(
+  penalty = tune(),
+  mixture = 0.5
+) |>
+  set_engine("glmnet") |>
+  set_mode("classification")
+
+enet_workflow <- workflow() |>
+  add_recipe(enet_recipe) |>
+  add_model(enet_model)
+
+# 3. Tune hyperparams
+enet_grid <- tibble(
+  penalty = c(0.001, 0.01, 0.1)
+)
+
+set.seed(2026)
+
+enet_results <- tune_grid(
+  enet_workflow,
+  resamples = folds,
+  grid = enet_grid,
+  metrics = metric_set(roc_auc, pr_auc)
+)
+
+# 4. Find best combo
+best_enet <- select_best(
+  enet_results,
+  metric = "roc_auc"
+)
+
+best_enet
+```
+
+hyperparam t
