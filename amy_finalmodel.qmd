@@ -1,0 +1,236 @@
+---
+title: "amy_finalmodel"
+format: pdf
+editor: visual
+---
+
+## load in data
+
+```{r}
+library(tidyverse)
+library(janitor)
+library(tidymodels)
+df <- read.csv("cleaned_data.csv")
+```
+
+elastic net told us to get rid of : engine_type_clean (turbofan, turboshaft), engine1_position (3,4,C), engine2_position( 3,4,Unknown), aircraft (J), region (south central, southeast), month (4), visibility (NIGHT), fog/rain/snow, operator_group (government), new_species_name (pigeons, doves)
+
+get rid of: aircraft, fog/rain/snow
+
+group the other categories mentioned into baseline level for respective variable
+
+```{r}
+library(tidyverse)
+
+# Function to calculate damage rate across bins
+plot_damage_rate <- function(data, variable, bins = 20) {
+
+  data |>
+    filter(!is.na(.data[[variable]])) |>
+    mutate(bin = ntile(.data[[variable]], bins)) |>
+    group_by(bin) |>
+    summarise(
+      predictor_value = mean(.data[[variable]], na.rm = TRUE),
+      damage_rate = mean(damage, na.rm = TRUE),
+      n = n(),
+      .groups = "drop"
+    ) |>
+    ggplot(aes(x = predictor_value, y = damage_rate)) +
+    geom_point(aes(size = n), alpha = 0.7) +
+    geom_line() +
+    scale_y_continuous(
+      labels = scales::percent,
+      limits = c(0, 1)
+    ) +
+    labs(
+      x = variable,
+      y = "Damage Rate",
+      title = paste("Damage Rate vs.", variable),
+      size = "Observations"
+    ) +
+    theme_minimal()
+}
+
+# Generate plots
+plot_damage_rate(df, "height")
+plot_damage_rate(df, "distance")
+plot_damage_rate(df, "speed")
+```
+
+```{r}
+library(dplyr)
+library(forcats)
+library(mgcv)
+selected_cols <- c(
+  "damage", # Response (0/1)
+  "engine_type_clean", # Engine Type (Turbofan, Piston, Turboprop, etc.)
+  "engine1_position", # Engine 1 Position (1, 4, 5, 6, 7, Unknown, NA)
+  "engine2_position", # Engine 2 Position (1, 4, 5, 6, Unknown)
+  "aircraft_mass", # Aircraft Mass (1-5, Unknown)
+  "region_group", # Region (Pacific/Alaska, Mountain West, etc.)
+  "incident_month", # Incident Month (1-12)
+  "incident_year", # Incident Year (Numerical)
+  "height", # Height (Numerical)
+  "distance", # Distance (Numerical)
+  "speed", # Speed (Numerical)
+  "visibility", # Visibility (DAY, NIGHT, DAWN, DUSK, Unknown)
+  "warning_issued", # Warning Issued (Y, N, Unknown)
+  "operator_group", # Operator (Passenger airline, Cargo / freight, etc.)
+  "new_species_name", # Wildlife Type (Perching Birds, Waterfowl, Unknown, etc.)
+  "fog", 
+  "snow",
+  "flight_phase"
+)
+
+cat_vars <- c("engine_type_clean","engine1_position","engine2_position",
+              "aircraft_mass","region_group","visibility",
+              "warning_issued","operator_group","new_species_name",
+              "flight_phase", "fog", "snow")
+
+merge_lvls <- function(f, lvls) {
+  stopifnot(all(lvls %in% levels(f)))
+  ref      <- levels(f)[1]                      # glmnet's reference level
+  new_name <- paste(c(ref, lvls), collapse = " + ")
+  levels(f)[levels(f) %in% lvls] <- ref
+  levels(f)[1] <- new_name                      # rename the merged group
+  droplevels(f)
+}
+
+df_gam <- df %>%
+  select(all_of(selected_cols)) %>%
+  mutate(
+    across(all_of(cat_vars), ~ ifelse(is.na(.) | . == "", "Unknown", as.character(.))),
+    across(all_of(cat_vars), as.factor),
+    across(c(incident_month, incident_year, height, distance, speed), as.numeric),
+    damage = as.numeric(as.character(damage))
+  ) %>%
+  na.omit() %>%
+  mutate(
+    engine_type_clean = merge_lvls(engine_type_clean, c("Turbofan", "Turboshaft")),
+    engine1_position  = merge_lvls(engine1_position,  c("3", "4", "C")),
+    engine2_position  = merge_lvls(engine2_position,  c("3", "4", "Unknown")),
+    region_group      = merge_lvls(region_group,      c("South Central", "Southeast")),
+    visibility        = merge_lvls(visibility,        "NIGHT"),
+    operator_group    = merge_lvls(operator_group,    "Government"),
+    new_species_name  = merge_lvls(new_species_name,  "Pigeons & Doves"),
+    mass_o   = factor(aircraft_mass, ordered = TRUE),
+    log_dist = log1p(distance)
+  )
+
+sapply(df_gam[cat_vars], function(f) levels(f)[1])   # confirm references
+lapply(df_gam[cat_vars], levels)                     # confirm merged levels are gone
+```
+
+gam time
+
+```{r}
+# Base model: no interactions
+m0 <- bam(
+  damage ~ engine_type_clean + engine1_position + engine2_position +
+    aircraft_mass + region_group + visibility + warning_issued +
+    operator_group + new_species_name + flight_phase +
+    s(incident_month, bs = "cc", k = 12) +
+    s(incident_year) + s(height) + s(log_dist) + s(speed),
+  family = binomial, data = df_gam,
+  method = "fREML", discrete = TRUE,
+  knots = list(incident_month = c(0.5, 12.5))
+)
+
+m_mass_species   <- update(m0, . ~ . + s(aircraft_mass, new_species_name, bs = "re"))
+m_mass_height    <- update(m0, . ~ . + s(height, by = mass_o, k = 5))
+m_mass_speed     <- update(m0, . ~ . + s(speed,  by = mass_o, k = 5))
+m_flight_species <- update(m0, . ~ . + s(flight_phase, new_species_name, bs = "re"))
+m_species_speed  <- update(m0, . ~ . + s(speed, new_species_name, bs = "fs", k = 5))
+
+AIC(m0, m_mass_species, m_mass_height, m_mass_speed, m_flight_species, m_species_speed)
+
+anova(m0, m_mass_species, test = "Chisq")
+anova(m0, m_mass_height,  test = "Chisq")
+anova(m0, m_mass_speed,   test = "Chisq")
+anova(m0, m_flight_species, test = "Chisq")
+anova(m0, m_species_speed, test = "Chisq")
+
+# Combined model with whichever interactions earn their keep
+m_full <- update(m0, . ~ . + s(aircraft_mass, new_species_name, bs = "re") +
+                   s(height, by = mass_o, k = 5) + s(speed, by = mass_o, k = 5) + 
+                   s(flight_phase, new_species_name, bs = "re") + 
+                   s(speed, new_species_name, bs = "fs", k = 5))
+
+summary(m_full)
+gam.check(m_full)
+#concurvity(m_full, full = TRUE)
+#plot(m_full, pages = 2, shade = TRUE, scale = 0)
+```
+
+```{r}
+library(pROC)
+# Pre-merge training levels (same cleaning as df_gam, built from df)
+pre_levels <- df %>%
+  select(all_of(cat_vars)) %>%
+  mutate(across(everything(), ~ ifelse(is.na(.) | . == "", "Unknown", as.character(.)))) %>%
+  lapply(function(x) levels(as.factor(x)))
+
+prep_test <- function(d) {
+  d %>%
+    select(all_of(selected_cols)) %>%
+    mutate(
+      across(all_of(cat_vars), ~ ifelse(is.na(.) | . == "", "Unknown", as.character(.))),
+      # pre-merge training levels so the reference and merges match
+      across(all_of(cat_vars), ~ factor(., levels = pre_levels[[cur_column()]])),
+      across(c(incident_month, incident_year, height, distance, speed), as.numeric),
+      damage = as.numeric(as.character(damage))
+    ) %>%
+    na.omit() %>%
+    mutate(
+      engine_type_clean = merge_lvls(engine_type_clean, c("Turbofan", "Turboshaft")),
+      engine1_position  = merge_lvls(engine1_position,  c("3", "4", "C")),
+      engine2_position  = merge_lvls(engine2_position,  c("3", "4", "Unknown")),
+      region_group      = merge_lvls(region_group,      c("South Central", "Southeast")),
+      visibility        = merge_lvls(visibility,        "NIGHT"),
+      operator_group    = merge_lvls(operator_group,    "Government"),
+      new_species_name  = merge_lvls(new_species_name,  "Pigeons & Doves"),
+      mass_o   = factor(aircraft_mass, levels = levels(df_gam$mass_o), ordered = TRUE),
+      log_dist = log1p(distance)
+    )
+}
+
+test_df  <- read.csv("test_data.csv")
+test_gam <- prep_test(test_df)
+test_gam[cat_vars] <- Map(
+  function(x, l) factor(as.character(x), levels = l),
+  test_gam[cat_vars],
+  lapply(df_gam[cat_vars], levels)
+)
+
+stopifnot(identical(lapply(test_gam[cat_vars], levels),
+                    lapply(df_gam[cat_vars],  levels)))
+
+# Checks before scoring
+nrow(test_df); nrow(test_gam)
+
+score <- function(m, d) {
+  p <- as.numeric(predict(m, newdata = d, type = "response"))
+  p <- pmin(pmax(p, 1e-6), 1 - 1e-6)
+  c(AUC     = as.numeric(auc(roc(d$damage, p, quiet = TRUE))),
+    LogLoss = -mean(d$damage * log(p) + (1 - d$damage) * log(1 - p)))
+}
+
+rbind(m0 = score(m0, test_gam), m_full = score(m_full, test_gam))
+```
+
+```{r}
+m_full
+```
+
+```{r}
+sm <- summary(m_full)      # use a different name to avoid clashing with s()
+co <- sm$p.table
+or_tab <- data.frame(
+  term = rownames(co),
+  OR   = exp(co[, "Estimate"]),
+  lo   = exp(co[, "Estimate"] - 1.96 * co[, "Std. Error"]),
+  hi   = exp(co[, "Estimate"] + 1.96 * co[, "Std. Error"]),
+  p    = co[, 4]
+)
+or_tab[order(-abs(log(or_tab$OR))), ]
+```

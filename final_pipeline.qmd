@@ -630,6 +630,10 @@ test_data <- test_data |> select(-.row_id)
 ```
 
 ```{r}
+write.csv(test_data, "test_data.csv", row.names = FALSE)
+```
+
+```{r}
 library(mice)
 
 imputation_data <- train_data |>

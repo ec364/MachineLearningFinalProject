@@ -635,6 +635,8 @@ test_data <- test_data |> select(-.row_id)
 ```
 
 ```{r}
+#| label: imputation
+#| cache: true
 library(mice)
 
 imputation_data <- train_data |>
@@ -690,9 +692,17 @@ train_data_imputed <- train_data |>
   )
 ```
 
+```{r}
+write.csv(
+  train_data_imputed,
+  "train_data_imputed.csv",
+  row.names = FALSE
+)
+```
+
 # Modeling
 
-```{r}
+```{r, eval = FALSE}
 library(tidymodels)
 library(glmnet)
 # 1. standardize
@@ -732,11 +742,13 @@ model_train <- elastic_net_data |>
   )
 ```
 
-```{r}
+```{r, eval = FALSE}
 colnames(model_train)
 ```
 
-```{r}
+elastic net told us to get rid of : engine_type_clean (turbofan, turboshaft), engine1_position (3,4,C), engine2_position( 3,4,Unknown), aircraft (J), region (south central, southeast), month (4), visibility (NIGHT), fog/rain/snow, operator_group (government), new_species_name (pigeons, doves)
+
+```{r, eval = FALSE}
 table(model_train$damage)
 table(model_train$engine_type_clean)
 table(model_train$engine1_position)
@@ -757,7 +769,7 @@ table(model_train$operator_group)
 table(model_train$new_species_name)
 ```
 
-```{r}
+```{r, eval = FALSE}
 
 library(tidymodels)
 library(glmnet)
@@ -805,7 +817,7 @@ enet_cv$lambda.1se
 coef(enet_cv, s = "lambda.min")
 ```
 
-```{r}
+```{r, eval = FALSE}
 enet_recipe <- recipe(damage ~ ., data = model_train) |>
 
   # Convert categorical variables into dummy variables
@@ -859,4 +871,6 @@ best_enet <- select_best(
 best_enet
 ```
 
-hyperparam t
+```{r}
+
+```
