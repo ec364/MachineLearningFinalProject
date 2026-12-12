@@ -84,7 +84,13 @@ df_clean <- df %>%
   na.omit()
 
 # 4. Build sparse design matrix and response vector
-x <- sparse.model.matrix(damage ~ ., data = df_clean)[, -1]
+x <- sparse.model.matrix(
+  damage ~ . +
+    aircraft_mass * new_species_name + #adding three interaction effects
+    aircraft_mass * height +
+    aircraft_mass * speed,
+  data = df_clean
+)[, -1]
 y <- df_clean$damage
 
 # 5. Tune alpha and lambda via 10-fold cross-validation
@@ -139,6 +145,12 @@ print(results_table[order(-abs(results_table$log_odds)), ])
 
 test_df <- read_csv("test_data.csv")
 
+# Define the exact same formula used for training
+model_formula <- damage ~ . +
+  aircraft_mass * new_species_name +
+  aircraft_mass * height +
+  aircraft_mass * speed
+
 # 1. Clean test data using exact same rules AND training factor levels
 test_clean <- test_df %>%
   select(all_of(selected_cols)) %>%
@@ -156,19 +168,19 @@ test_clean <- test_df %>%
   ) %>%
   na.omit() # Note: If predicting on unlabeled new data without `damage`, drop `damage` from select()
 
-# 2. Build sparse test matrix (remove intercept column [, -1] to match x)
-x_test <- sparse.model.matrix(damage ~ ., data = test_clean)[, -1]
+# 2. Build sparse test matrix using model_formula (remove intercept column [, -1])
+x_test <- sparse.model.matrix(model_formula, data = test_clean)[, -1]
 y_test <- test_clean$damage
 
 # Sanity check: ensure test matrix has exact same columns in same order as training matrix
 stopifnot(identical(colnames(x), colnames(x_test)))
 
-# 1. Predict probabilities of damage (damage = 1) at lambda.1se
+# 3. Predict probabilities of damage (damage = 1) at lambda.1se
 pred_probs <- as.vector(
   predict(final_cv, newx = x_test, s = "lambda.1se", type = "response")
 )
 
-# 2. Convert probabilities to binary class predictions (0.5 threshold)
+# 4. Convert probabilities to binary class predictions (0.5 threshold)
 pred_class <- factor(ifelse(pred_probs >= 0.5, "1", "0"), levels = c("0", "1"))
 
 # Preview predictions
@@ -178,24 +190,24 @@ head(data.frame(
   predicted = pred_class
 ))
 
-# 1. Test ROC & AUC (compare against your 0.8391 CV AUC)
+# 5. Test ROC & AUC (compare against your 0.808 baseline Test AUC)
 roc_obj <- roc(
   response = y_test,
   predictor = pred_probs,
   levels = c("0", "1"),
   direction = "<"
 )
-cat("Test AUC:", round(auc(roc_obj), 4), "\n")
+cat("Test AUC (with interactions):", round(auc(roc_obj), 4), "\n")
 plot(
   roc_obj,
   main = paste("Test ROC Curve (AUC =", round(auc(roc_obj), 4), ")")
 )
 
-# 2. Confusion Matrix at 0.5 threshold
+# 6. Confusion Matrix at 0.5 threshold
 conf_mat <- table(Predicted = pred_class, Actual = y_test)
 print(conf_mat)
 
-# 3. Optional: Find optimal threshold (maximizes sensitivity + specificity)
+# 7. Find optimal threshold (maximizes sensitivity + specificity)
 best_thresh <- coords(roc_obj, "best", ret = "threshold")$threshold
 pred_class_opt <- factor(
   ifelse(pred_probs >= best_thresh, "1", "0"),
@@ -203,6 +215,7 @@ pred_class_opt <- factor(
 )
 cat("\nOptimal Threshold:", round(best_thresh, 4), "\n")
 print(table(Predicted = pred_class_opt, Actual = y_test))
+
 ```
 
 
