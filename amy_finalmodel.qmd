@@ -219,7 +219,170 @@ rbind(m0 = score(m0, test_gam), m_full = score(m_full, test_gam))
 ```
 
 ```{r}
+# new ver
+library(dplyr)
+library(forcats)
+library(mgcv)
+library(pROC)
+
+selected_cols <- c(
+  "damage",             # Response (0/1)
+  "engine_type_clean",  # Engine type
+  "engine1_position",
+  "engine2_position",
+  "aircraft_mass",      # 1-5, Unknown
+  "region_group",
+  "incident_month",     # 1-12 (numeric, cyclic smooth)
+  "incident_year",
+  "height",
+  "distance",
+  "speed",
+  "warning_issued",
+  "operator_group",
+  "new_species_name",
+  "fog",
+  "snow",
+  "flight_phase"
+)
+
+cat_vars <- c("engine_type_clean", "engine1_position", "engine2_position",
+              "aircraft_mass", "region_group", "warning_issued",
+              "operator_group", "new_species_name", "flight_phase",
+              "fog", "snow")
+
+merge_lvls <- function(f, lvls) {
+  stopifnot(all(lvls %in% levels(f)))
+  ref      <- levels(f)[1]                      # glmnet's reference level
+  new_name <- paste(c(ref, lvls), collapse = " + ")
+  levels(f)[levels(f) %in% lvls] <- ref
+  levels(f)[1] <- new_name                      # rename the merged group
+  droplevels(f)
+}
+
+# One place for the merges, used on both train and test
+apply_merges <- function(d) {
+  d %>%
+    mutate(
+      engine_type_clean = merge_lvls(engine_type_clean, "Turbofan"),
+      engine1_position  = merge_lvls(engine1_position,  c("3", "4", "6", "C")),
+      engine2_position  = merge_lvls(engine2_position,  c("3", "4", "Unknown")),
+      region_group      = merge_lvls(region_group,      c("South Central", "Southeast")),
+      operator_group    = merge_lvls(operator_group,    "Government"),
+      fog               = merge_lvls(fog,               "Unknown"),
+      snow              = merge_lvls(snow,              "Unknown")
+    )
+}
+
+clean_cats <- function(x) ifelse(is.na(x) | x == "", "Unknown", as.character(x))
+
+# ---- Training data ----
+# df should be the imputed TRAINING set only
+df_pre <- df %>%
+  select(all_of(selected_cols)) %>%
+  mutate(
+    across(all_of(cat_vars), ~ factor(clean_cats(.))),
+    across(c(incident_month, incident_year, height, distance, speed), as.numeric),
+    damage = as.numeric(as.character(damage))
+  ) %>%
+  na.omit()
+
+pre_levels <- lapply(df_pre[cat_vars], levels)
+
+df_gam <- df_pre %>%
+  apply_merges() %>%
+  mutate(
+    mass_o   = factor(aircraft_mass, ordered = TRUE),
+    log_dist = log1p(distance)
+  )
+
+sapply(df_gam[cat_vars], function(f) levels(f)[1])   # confirm references
+lapply(df_gam[cat_vars], levels)                     # confirm merged levels
+
+# ---- Models ----
+# Base model: no interactions
+m0 <- bam(
+  damage ~ engine_type_clean + engine1_position + engine2_position +
+    aircraft_mass + region_group + warning_issued + operator_group +
+    new_species_name + flight_phase + fog + snow +
+    s(incident_month, bs = "cc", k = 12) +
+    s(incident_year) + s(height) + s(log_dist) + s(speed),
+  family = binomial, data = df_gam,
+  method = "fREML", discrete = TRUE,
+  knots = list(incident_month = c(0.5, 12.5))
+)
+
+m_mass_species   <- update(m0, . ~ . + s(aircraft_mass, new_species_name, bs = "re"))
+m_mass_height    <- update(m0, . ~ . + s(height, by = mass_o, k = 5))
+m_mass_speed     <- update(m0, . ~ . + s(speed, by = mass_o, k = 5))
+m_flight_species <- update(m0, . ~ . + s(flight_phase, new_species_name, bs = "re"))
+m_species_speed  <- update(m0, . ~ . + s(speed, new_species_name, bs = "fs", k = 5))
+
+AIC(m0, m_mass_species, m_mass_height, m_mass_speed, m_flight_species, m_species_speed)
+
+anova(m0, m_mass_species,   test = "Chisq")
+anova(m0, m_mass_height,    test = "Chisq")
+anova(m0, m_mass_speed,     test = "Chisq")
+anova(m0, m_flight_species, test = "Chisq")
+anova(m0, m_species_speed,  test = "Chisq")
+
+# Combined model: remove any interaction that didn't earn its keep
+m_full <- update(m0, . ~ . + s(aircraft_mass, new_species_name, bs = "re") +
+                   s(height, by = mass_o, k = 5) +
+                   s(speed, by = mass_o, k = 5) +
+                   s(flight_phase, new_species_name, bs = "re") +
+                   s(speed, new_species_name, bs = "fs", k = 5))
+
+summary(m_full)
+gam.check(m_full)
+
+# ---- Test set ----
+prep_test <- function(d) {
+  d %>%
+    select(all_of(selected_cols)) %>%
+    mutate(
+      # pre-merge training levels so the reference and merges match
+      across(all_of(cat_vars), ~ factor(clean_cats(.), levels = pre_levels[[cur_column()]])),
+      across(c(incident_month, incident_year, height, distance, speed), as.numeric),
+      damage = as.numeric(as.character(damage))
+    ) %>%
+    na.omit() %>%     # also drops rows with levels unseen in training
+    apply_merges() %>%
+    mutate(
+      mass_o   = factor(aircraft_mass, levels = levels(df_gam$mass_o), ordered = TRUE),
+      log_dist = log1p(distance)
+    )
+}
+
+test_df  <- read.csv("test_data.csv")
+test_gam <- prep_test(test_df)
+test_gam[cat_vars] <- Map(
+  function(x, l) factor(as.character(x), levels = l),
+  test_gam[cat_vars],
+  lapply(df_gam[cat_vars], levels)
+)
+
+stopifnot(identical(lapply(test_gam[cat_vars], levels),
+                    lapply(df_gam[cat_vars], levels)))
+
+# Checks before scoring
+nrow(test_df); nrow(test_gam)
+
+score <- function(m, d) {
+  p <- as.numeric(predict(m, newdata = d, type = "response"))
+  p <- pmin(pmax(p, 1e-6), 1 - 1e-6)
+  c(AUC     = as.numeric(auc(roc(d$damage, p, quiet = TRUE))),
+    LogLoss = -mean(d$damage * log(p) + (1 - d$damage) * log(1 - p)))
+}
+
+rbind(m0 = score(m0, test_gam), m_full = score(m_full, test_gam))
+```
+
+```{r}
 m_full
+```
+
+```{r}
+summary(m_full)
 ```
 
 ```{r}
@@ -233,4 +396,122 @@ or_tab <- data.frame(
   p    = co[, 4]
 )
 or_tab[order(-abs(log(or_tab$OR))), ]
+```
+
+```{r}
+library(dplyr)
+
+sp_lv   <- levels(df_gam$new_species_name)
+fac_vars <- c(cat_vars, "mass_o")            # make sure fog and snow are in cat_vars
+
+# ---- 1. A "typical strike" profile: modal category / median numeric ----
+mode_lvl <- function(f) names(which.max(table(f)))
+base <- df_gam[1, ]
+for (v in intersect(cat_vars, names(df_gam))) base[[v]] <- factor(mode_lvl(df_gam[[v]]), levels = levels(df_gam[[v]]))
+for (v in c("incident_month","incident_year","height","distance","speed","log_dist"))
+  base[[v]] <- median(df_gam[[v]])
+
+make_nd <- function(grid) {
+  n  <- length(grid[[1]])                 # works for lists and data frames
+  nd <- base[rep(1, n), ]
+  for (v in names(grid)) {
+    nd[[v]] <- if (v %in% fac_vars) factor(as.character(grid[[v]]), levels = levels(df_gam[[v]]))
+               else as.numeric(grid[[v]])
+  }
+  nd$mass_o <- factor(as.character(nd$aircraft_mass), levels = levels(df_gam$mass_o), ordered = TRUE)
+  nd
+}
+
+# ---- 2. Generic contrast engine for species x (something) ----
+did_table <- function(m, b, b_vals, ref_b, ref_sp, n_min = 20, cell_n = NULL) {
+  b_vals <- as.character(b_vals); ref_b <- as.character(ref_b)
+  stopifnot("ref_sp not in species levels" = ref_sp %in% sp_lv,
+            "ref_b not in b_vals (check spelling)" = ref_b %in% b_vals)
+
+  g  <- expand.grid(sp = sp_lv, b = b_vals, stringsAsFactors = FALSE)
+  nd <- make_nd(setNames(list(g$sp, g$b), c("new_species_name", b)))
+  X  <- predict(m, nd, type = "lpmatrix")
+  stopifnot("lpmatrix rows != grid rows" = nrow(X) == nrow(g))
+
+  k <- function(s, bv) {
+    i <- which(g$sp == s & g$b == bv)
+    if (length(i) != 1) stop("no unique grid row for: ", s, " / ", bv)
+    X[i, ]
+  }
+  V <- vcov(m); beta <- coef(m)
+  stat <- function(L) c(est = sum(L * beta), se = sqrt(drop(t(L) %*% V %*% L)))
+
+  out <- list()
+  for (s in setdiff(sp_lv, ref_sp)) for (bv in setdiff(b_vals, ref_b)) {
+    n <- if (is.null(cell_n)) sum(df_gam$new_species_name == s) else cell_n[s, bv]
+    if (n < n_min) next
+    simple <- k(s, bv) - k(ref_sp, bv)
+    shift  <- k(s, bv) - k(s, ref_b)
+    did    <- simple   - (k(s, ref_b) - k(ref_sp, ref_b))
+    for (nm in c("simple", "shift", "did"))
+      out[[length(out) + 1]] <- data.frame(species = s, level = bv, n = n, contrast = nm,
+                                           t(stat(get(nm))), row.names = NULL)
+  }
+  bind_rows(out) %>%
+    mutate(lo = est - 1.96 * se, hi = est + 1.96 * se, p = 2 * pnorm(-abs(est / se))) %>%
+    group_by(contrast) %>% mutate(p_holm = p.adjust(p, "holm")) %>% ungroup()
+}
+
+# ---- 3. Reference choices (edit if you prefer others) ----
+known_sp <- setdiff(sp_lv, "Unknown")
+ref_sp   <- names(which.max(table(df_gam$new_species_name)[known_sp]))
+ref_mass <- names(which.max(table(df_gam$aircraft_mass)[setdiff(levels(df_gam$aircraft_mass), "Unknown")]))
+ref_ph   <- "APPROACH"                                  # check spelling in levels(df_gam$flight_phase)
+ref_sp; ref_mass
+
+# ---- 4a. Species x aircraft mass ----
+mass_lv <- setdiff(levels(df_gam$aircraft_mass), "Unknown")
+cn_mass <- table(df_gam$new_species_name, df_gam$aircraft_mass)
+res_mass <- did_table(m_full, "aircraft_mass", mass_lv, ref_mass, ref_sp, cell_n = cn_mass)
+
+# ---- 4b. Species x flight phase ----
+ph_lv  <- setdiff(levels(df_gam$flight_phase), "Unknown")
+ref_ph <- levels(df_gam$flight_phase)[1]     # the baseline level
+ref_ph %in% ph_lv                            # must be TRUE
+
+cn_ph  <- table(df_gam$new_species_name, df_gam$flight_phase)
+res_ph <- did_table(m_full, "flight_phase", ph_lv, ref_ph, ref_sp, cell_n = cn_ph)  
+
+# ---- 4c. Species x speed (10th / 50th / 90th percentile) ----
+spd <- round(quantile(df_gam$speed, c(.10, .50, .90)))
+res_spd <- did_table(m_full, "speed", spd, ref_b = spd[2], ref_sp = ref_sp)
+
+# ---- 5. Look at them ----
+show <- function(r, what = "did") r %>% filter(contrast == what) %>%
+  arrange(desc(abs(est))) %>% mutate(across(c(est, se, lo, hi), ~ round(., 2)), p = signif(p, 2), p_holm = signif(p_holm, 2))
+show(res_mass); show(res_ph); show(res_spd)
+```
+
+```{r}
+months <- 1:12
+nd <- make_nd(list(incident_month = months))
+
+# Link scale + probability scale
+pr <- predict(m_full, nd, type = "link", se.fit = TRUE)
+seas <- data.frame(
+  month = month.abb[months],
+  logit = pr$fit,
+  p     = plogis(pr$fit),
+  p_lo  = plogis(pr$fit - 1.96 * pr$se.fit),
+  p_hi  = plogis(pr$fit + 1.96 * pr$se.fit)
+)
+seas$OR_vs_mean <- exp(seas$logit - mean(seas$logit))   # relative to the average month
+#print(transform(seas, across(where(is.numeric), ~ round(., 3))))
+
+# Peak vs trough, with a proper CI on the difference
+X  <- predict(m_full, nd, type = "lpmatrix")
+pk <- which.max(pr$fit); tr <- which.min(pr$fit)
+L  <- X[pk, ] - X[tr, ]
+est <- sum(L * coef(m_full)); se <- sqrt(drop(t(L) %*% vcov(m_full) %*% L))
+cat(sprintf("Peak %s vs trough %s: OR = %.2f (95%% CI %.2f-%.2f)\n",
+            month.abb[pk], month.abb[tr], exp(est), exp(est - 1.96*se), exp(est + 1.96*se)))
+
+# The plot
+plot(m_full, select = 1, shade = TRUE, seWithMean = TRUE,
+     xlab = "Month", ylab = "Effect on log-odds of damage")
 ```
