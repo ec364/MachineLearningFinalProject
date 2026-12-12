@@ -9,6 +9,7 @@ library(tidyverse)
 library(janitor)
 library(tidymodels)
 library(glmnet)
+library(pROC)
 ```
 
 # Modelling Work
@@ -131,6 +132,77 @@ results_table <- data.frame(
   odds_ratio = exp(active_coefs[, 1])
 )
 print(results_table[order(-abs(results_table$log_odds)), ])
+```
+
+```{r}
+#| label: predict
+
+test_df <- read_csv("test_data.csv")
+
+# 1. Clean test data using exact same rules AND training factor levels
+test_clean <- test_df %>%
+  select(all_of(selected_cols)) %>%
+  mutate(
+    across(
+      all_of(cat_cols),
+      ~ ifelse(is.na(.) | . == "", "Unknown", as.character(.))
+    ),
+    across(
+      all_of(cat_cols),
+      ~ factor(., levels = levels(df_clean[[cur_column()]]))
+    ),
+    across(all_of(num_cols), as.numeric),
+    damage = factor(damage, levels = levels(df_clean$damage))
+  ) %>%
+  na.omit() # Note: If predicting on unlabeled new data without `damage`, drop `damage` from select()
+
+# 2. Build sparse test matrix (remove intercept column [, -1] to match x)
+x_test <- sparse.model.matrix(damage ~ ., data = test_clean)[, -1]
+y_test <- test_clean$damage
+
+# Sanity check: ensure test matrix has exact same columns in same order as training matrix
+stopifnot(identical(colnames(x), colnames(x_test)))
+
+# 1. Predict probabilities of damage (damage = 1) at lambda.1se
+pred_probs <- as.vector(
+  predict(final_cv, newx = x_test, s = "lambda.1se", type = "response")
+)
+
+# 2. Convert probabilities to binary class predictions (0.5 threshold)
+pred_class <- factor(ifelse(pred_probs >= 0.5, "1", "0"), levels = c("0", "1"))
+
+# Preview predictions
+head(data.frame(
+  actual = y_test,
+  prob_damage = round(pred_probs, 4),
+  predicted = pred_class
+))
+
+# 1. Test ROC & AUC (compare against your 0.8391 CV AUC)
+roc_obj <- roc(
+  response = y_test,
+  predictor = pred_probs,
+  levels = c("0", "1"),
+  direction = "<"
+)
+cat("Test AUC:", round(auc(roc_obj), 4), "\n")
+plot(
+  roc_obj,
+  main = paste("Test ROC Curve (AUC =", round(auc(roc_obj), 4), ")")
+)
+
+# 2. Confusion Matrix at 0.5 threshold
+conf_mat <- table(Predicted = pred_class, Actual = y_test)
+print(conf_mat)
+
+# 3. Optional: Find optimal threshold (maximizes sensitivity + specificity)
+best_thresh <- coords(roc_obj, "best", ret = "threshold")$threshold
+pred_class_opt <- factor(
+  ifelse(pred_probs >= best_thresh, "1", "0"),
+  levels = c("0", "1")
+)
+cat("\nOptimal Threshold:", round(best_thresh, 4), "\n")
+print(table(Predicted = pred_class_opt, Actual = y_test))
 ```
 
 
